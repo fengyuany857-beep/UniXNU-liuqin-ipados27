@@ -1,0 +1,395 @@
+name: macOS 27.3 Build (liuqin)
+
+# Builds the arm64e macOS 27.3 (26C5035r) MH_FILESET prelinked XNU kernel
+# (Apple Clang + LTO), UniXNU EFI package, liuqinPkg UEFI firmware, payload,
+# and boot.img on macos-26. Structure mirrors .github/workflows/macos-build.yml
+# (iPadOS 27, untouched) with the sheng macos-lab.yml macOS-specific steps:
+#   - defconfig/os parameterized: liuqin_macos_defconfig + --os macos-27
+#   - kernel-only scope option
+#   - cache keys namespaced liuqin-macos27-* so they never collide with the
+#     liuqin-ipados27-* keys of macos-build.yml
+#   - Data seed built by core scripts/make-macos-data-seed.py; the seed JSON's
+#     UUID is bound into liuqin_macos_defconfig before defconfig resolution
+#   - boot.img size assertion against [os_overrides]."macos-27.3-26C5035r".
+#     bootimg.max_image_bytes = 202375168 (< 192 MiB)
+#   - artifact names liuqin-macos27-*
+
+on:
+  workflow_dispatch:
+    inputs:
+      steps:
+        description: "Build scope: full (kernel + firmware + payload + boot.img), kernel (kernel + boot.img size check inputs), or package"
+        required: false
+        default: "full"
+        type: choice
+        options:
+          - full
+          - kernel
+          - package
+
+permissions:
+  contents: read
+
+concurrency:
+  group: liuqin-macos27-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      UNIXNU_DEVICE: ${{ github.workspace }}/device
+      UNIXNU_UEFI: ${{ github.workspace }}/uefi-sheng
+      GITHUB_TOKEN: ${{ github.token }}
+      DEFCONFIG: liuqin_macos_defconfig
+      OS_PROFILE: macos-27
+      OS_BUILD: 26C5035r
+      DATA_SEED: build/liuqin-macos-data.dbr
+    steps:
+      - name: Select newest Xcode 26 SDK
+        run: |
+          XCODE_DIR=$(ls -d /Applications/Xcode_26*.app/Contents/Developer /Applications/Xcode.app/Contents/Developer 2>/dev/null | sort -V | tail -1)
+          echo "DEVELOPER_DIR=$XCODE_DIR" >> "$GITHUB_ENV"
+          echo "Using DEVELOPER_DIR=$XCODE_DIR"
+
+      - name: Check out UniXNU-liuqin (device repo)
+        uses: actions/checkout@v4
+        with:
+          path: device
+          persist-credentials: false
+
+      - name: Stage vendored SM8475 SoC repository
+        run: |
+          rm -rf UniXNU-sm8475-common
+          cp -R device/soc/sm8475 UniXNU-sm8475-common
+          ls -la UniXNU-sm8475-common
+
+      - name: Check out UniXNU/UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: 8542980d02b4d2cc5c32ee3542de1760b2562aac
+          submodules: recursive
+          path: UniXNU
+          persist-credentials: false
+
+      - name: Apply device-side UniXNU patches
+        working-directory: UniXNU
+        run: |
+          shopt -s nullglob
+          for patch in ../device/patches/unixnu/*.patch; do
+            echo "Applying $(basename "$patch")"
+            git apply "$patch"
+          done
+
+      - name: Check out UniXNU/uefi-sheng
+        if: ${{ inputs.steps == 'full' || inputs.steps == 'package' }}
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/uefi-sheng
+          ref: b303410c8e401fc9419ae65a024356ed09a438ef
+          path: uefi-sheng
+          persist-credentials: false
+
+      - name: Initialize uefi-sheng submodules (excluding Binaries)
+        if: ${{ inputs.steps == 'full' || inputs.steps == 'package' }}
+        working-directory: uefi-sheng
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\r\n')
+          echo "::add-mask::$auth"
+          GITHUB_AUTH_HEADER="AUTHORIZATION: basic $auth" \
+            git --config-env=http.https://github.com/.extraheader=GITHUB_AUTH_HEADER \
+            submodule update --init --depth 1 -- \
+            Common/Mu Common/Mu_OEM_Sample Mu_Basecore Silicium-ACPI \
+            Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl
+
+      - name: Install liuqinPkg firmware overlay
+        if: ${{ inputs.steps == 'full' || inputs.steps == 'package' }}
+        run: |
+          UNIXNU_UEFI="$GITHUB_WORKSPACE/uefi-sheng" \
+          UNIXNU_DEVICE="$GITHUB_WORKSPACE/device" \
+          python3 device/scripts/prepare-uefi-overlay.py
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install host tools
+        run: |
+          brew install llvm lld mtools dtc nasm glslang bison shaderc spirv-tools blacktop/tap/ipsw
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          if ! command -v unifdef >/dev/null; then
+            brew install unifdef
+            echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Restore cached macOS runtime (GPU addon + owner trust)
+        id: runtime-cache
+        if: ${{ inputs.steps == 'full' || inputs.steps == 'package' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            UniXNU/build/liuqin-macos27-runtime-cache/gpuaddon.bin
+            UniXNU/build/liuqin-macos27-runtime-cache/owner-trust.bundle
+          key: liuqin-macos27-runtime-v1-26C5035r-${{ hashFiles('device/patches/metal2vulkan*.patch', 'device/patches/unixnu/0004-*.patch') }}
+
+      - name: Install Rust 1.98.0 + rust-src (for AdrenoMetal bridge)
+        if: ${{ (inputs.steps == 'full' || inputs.steps == 'package') && steps.runtime-cache.outputs.cache-hit != 'true' }}
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install 1.98.0 --profile minimal --component rust-src
+          rustup run 1.98.0 rustc --version
+
+      - name: Report toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          python3 --version
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Resolve configuration and fetch sources (macOS 27)
+        id: status
+        working-directory: UniXNU
+        run: |
+          ./unixnu defconfig "$DEFCONFIG" -D ../device --os "$OS_PROFILE"
+          ./unixnu fetch --os "$OS_PROFILE"
+          ./unixnu status --json -D ../device --os "$OS_PROFILE" | tee "$RUNNER_TEMP/status.json"
+
+      - name: Restore cached macOS Data seed
+        id: data-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: UniXNU/build/liuqin-macos-data.dbr
+          key: liuqin-macos27-data-seed-v1-210g-26C5035r
+
+      - name: Prepare macOS Data seed (make-macos-data-seed)
+        id: data
+        working-directory: UniXNU
+        env:
+          UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+        run: |
+          # make-macos-data-seed.py keeps the macOS Data template's owners and is run as root
+          # (sheng prepare-macos-install.py precedent). The OS image comes from the macOS IPSW.
+          if [ ! -f "$DATA_SEED" ]; then
+            os_image=$(./unixnu ipsw fetch OS --os "$OS_PROFILE" | tail -1)
+            sudo python3 ../device/../UniXNU/scripts/make-macos-data-seed.py \
+              --unixnu . \
+              "$os_image" "$DATA_SEED" \
+              --gib 210 --skip-setup --user-stdin --auto-login \
+              <<< '{"name": "unixnu", "password": "'"${UNIXNU_LAB_PASSWORD:?Set UNIXNU_LAB_PASSWORD}"'"}'
+            sudo chown "$(id -u)" "$DATA_SEED"
+          fi
+          test -f "${DATA_SEED}.json"
+
+      - name: Bind Data volume UUID to kernel defconfig
+        working-directory: UniXNU
+        run: |
+          # Same binding as macos-build.yml, against liuqin_macos_defconfig and the macOS seed JSON.
+          python3 - <<'PY'
+          import json, re
+          from pathlib import Path
+          seed = json.loads(Path('build/liuqin-macos-data.dbr.json').read_text())
+          config = Path('../device/configs/liuqin_macos_defconfig')
+          text = config.read_text()
+          if 'CONFIG_XNU_OWNER_DATA_MOUNT=y' not in text:
+              text += 'CONFIG_XNU_OWNER_DATA_MOUNT=y\n'
+          value = f'CONFIG_XNU_OWNER_DATA_VOLUME_UUID="{seed["uuid"]}"'
+          if re.search(r'^CONFIG_XNU_OWNER_DATA_VOLUME_UUID=', text, re.M):
+              text = re.sub(r'^CONFIG_XNU_OWNER_DATA_VOLUME_UUID=.*$', value, text, flags=re.M)
+          else:
+              text += value + '\n'
+          config.write_text(text)
+          print('Bound Data UUID', seed['uuid'], 'seed bytes', seed['bytes'])
+          PY
+          ./unixnu defconfig "$DEFCONFIG" -D ../device --os "$OS_PROFILE"
+
+      - name: Save macOS Data seed cache
+        if: steps.data-cache.outputs.cache-hit != 'true' && steps.data.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: UniXNU/build/liuqin-macos-data.dbr
+          key: liuqin-macos27-data-seed-v1-210g-26C5035r
+
+      - name: Build liuqin.dtb
+        id: dtb
+        working-directory: device
+        run: python3 scripts/build-liuqin-dtb.py
+
+      - name: Fetch ath11k shared ABI & Linux sources (macOS build)
+        id: wifi-src
+        run: |
+          git clone --depth 1 https://github.com/UniXNU/Ath12kWifi.git ath12k-shared
+          git clone --depth 1 --branch v7.0.14 --filter=blob:none --sparse https://github.com/gregkh/linux.git linux-ath11k
+          git -C linux-ath11k sparse-checkout set \
+            drivers/net/wireless/ath \
+            drivers/bus/mhi \
+            drivers/soc/qcom \
+            include/linux \
+            include/net \
+            include/uapi/linux \
+            include/kunit \
+            include/crypto \
+            lib
+
+      - name: Build arm64e macOS 27.3 kernel & MH_FILESET prelink
+        id: kernel
+        working-directory: UniXNU
+        env:
+          LIUQIN_ATH12K_SHARED: ${{ github.workspace }}/ath12k-shared
+          LIUQIN_LINUX_ATH11K: ${{ github.workspace }}/linux-ath11k
+        run: ./unixnu build kernel -D ../device --os "$OS_PROFILE"
+
+      - name: Prelink mapping summary
+        if: always() && steps.kernel.outcome != 'skipped'
+        working-directory: UniXNU
+        run: |
+          LOG=$(find out/liuqin -name prelink.log | head -1)
+          if [ -n "$LOG" ]; then
+            echo "== $LOG"
+            tail -n 20 "$LOG"
+          fi
+          REPORT=$(find out/liuqin -path '*/kernel/kernel.json' | head -1)
+          if [ -n "$REPORT" ]; then
+            python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); s,m=d.get("stubbed",{}),d.get("missing",{}); print("mapping_complete:", d.get("mapping_complete"), "allow_missing:", d.get("allow_missing")); print("stubbed targets:", sum(len(v) for v in s.values()), "missing targets:", sum(len(v) for v in m.values()))' "$REPORT"
+          fi
+
+      - name: Build UniXNU EFI package
+        id: package
+        if: ${{ inputs.steps == 'full' || inputs.steps == 'package' }}
+        working-directory: UniXNU
+        run: ./unixnu build package -D ../device --os "$OS_PROFILE"
+
+      - name: Build liuqinPkg UEFI firmware (SILICIUM_UEFI.fd)
+        id: firmware
+        if: ${{ inputs.steps == 'full' || inputs.steps == 'package' }}
+        working-directory: UniXNU
+        run: ./unixnu build firmware -D ../device --os "$OS_PROFILE" --uefi ../uefi-sheng
+
+      - name: Build NativeMetal GPU addon runtime & payload.img
+        id: payload
+        if: ${{ inputs.steps == 'full' || inputs.steps == 'package' }}
+        working-directory: UniXNU
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+        run: |
+          EXTRA_ARGS=()
+          CACHE_DIR="build/liuqin-macos27-runtime-cache"
+          if [ -f "$CACHE_DIR/gpuaddon.bin" ] && [ -f "$CACHE_DIR/owner-trust.bundle" ]; then
+            echo "CACHE HIT: reusing prebuilt NativeMetal gpuaddon.bin & owner-trust.bundle"
+            EXTRA_ARGS+=(--gpu-addon "$CACHE_DIR/gpuaddon.bin" --owner-trust-cache "$CACHE_DIR/owner-trust.bundle")
+          fi
+          ./unixnu build payload -D ../device --os "$OS_PROFILE" --uefi ../uefi-sheng \
+            --unique-chip-id "${UNIXNU_UNIQUE_CHIP_ID:-0x84750A0B0C0D0001}" \
+            --data-ramdisk "$DATA_SEED" \
+            "${EXTRA_ARGS[@]}"
+          if [ "${{ steps.runtime-cache.outputs.cache-hit }}" != "true" ]; then
+            RT_DIR="out/liuqin/macos-27.3-26C5035r/$DEFCONFIG/runtime"
+            mkdir -p "$CACHE_DIR"
+            cp "$RT_DIR/gpuaddon.bin" "$CACHE_DIR/gpuaddon.bin"
+            cp "$RT_DIR/owner-trust.bundle" "$CACHE_DIR/owner-trust.bundle"
+            ls -lh "$CACHE_DIR"
+          fi
+
+      - name: Save NativeMetal runtime cache
+        if: ${{ (inputs.steps == 'full' || inputs.steps == 'package') && steps.runtime-cache.outputs.cache-hit != 'true' && steps.payload.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            UniXNU/build/liuqin-macos27-runtime-cache/gpuaddon.bin
+            UniXNU/build/liuqin-macos27-runtime-cache/owner-trust.bundle
+          key: liuqin-macos27-runtime-v1-26C5035r-${{ hashFiles('device/patches/metal2vulkan*.patch', 'device/patches/unixnu/0004-*.patch') }}
+
+      - name: Build boot.img
+        id: bootimg
+        if: ${{ inputs.steps == 'full' || inputs.steps == 'package' }}
+        working-directory: UniXNU
+        run: |
+          ./unixnu bootimg -D ../device --os "$OS_PROFILE" --uefi ../uefi-sheng \
+            --dtb ../device/build/liuqin/liuqin.dtb
+          BOOTIMG=$(find out/liuqin -path '*/boot/boot.img' | head -1)
+          test -n "$BOOTIMG"
+          ls -lh "$BOOTIMG"
+          shasum -a 256 "$BOOTIMG"
+          # Size assertion: the macOS override budget is 202375168 bytes (< 192 MiB).
+          MAX=$(python3 -c "import tomllib; print(tomllib.load(open('../device/board.toml','rb'))['os_overrides']['macos-27.3-26C5035r']['bootimg']['max_image_bytes'])")
+          SIZE=$(stat -f%z "$BOOTIMG")
+          echo "boot.img bytes: $SIZE (max $MAX)"
+          if [ "$SIZE" -gt "$MAX" ]; then
+            echo "::error::boot.img $SIZE exceeds macOS budget $MAX (< 192 MiB)"
+            exit 1
+          fi
+
+      - name: Upload boot.img & kernel diagnostics
+        if: always() && steps.bootimg.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: liuqin-macos27-bootimg
+          path: |
+            UniXNU/out/liuqin/*/*/boot/boot.img
+            UniXNU/out/liuqin/*/*/payload/payload.json
+            UniXNU/out/liuqin/*/*/kernel/kernel.json
+            UniXNU/build/liuqin-macos-data.dbr.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Print failure logs inline
+        if: failure()
+        working-directory: UniXNU
+        run: |
+          for f in $(find out/liuqin -name '*.log' -o -name 'lto-build.log' | sort); do
+            if grep -qE "Undefined symbols|error:|failed|regression" "$f" 2>/dev/null; then
+              echo "=== $f (tail) ==="
+              tail -n 35 "$f"
+            fi
+          done
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: liuqin-macos27-logs
+          path: |
+            ${{ runner.temp }}/status.json
+            UniXNU/out/liuqin/*/*/logs/*.log
+            UniXNU/out/liuqin/*/*/kernel/*.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Clean Apple inputs
+        if: always()
+        run: rm -rf UniXNU/out/ipsw UniXNU/out/feeds
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Xiaomi Pad 6 Pro (liuqin, SM8475) — macOS 27.3 (26C5035r, arm64e)"
+            echo
+            echo "| Step | Result |"
+            echo "| --- | --- |"
+            echo "| resolve & fetch | ${{ steps.status.outcome }} |"
+            echo "| macOS Data seed | ${{ steps.data.outcome }} |"
+            echo "| liuqin.dtb | ${{ steps.dtb.outcome }} |"
+            echo "| kernel + MH_FILESET prelink | ${{ steps.kernel.outcome }} |"
+            echo "| UniXNU.efi package | ${{ steps.package.outcome }} |"
+            echo "| SILICIUM_UEFI.fd | ${{ steps.firmware.outcome }} |"
+            echo "| payload.img | ${{ steps.payload.outcome }} |"
+            echo "| boot.img (< 192 MiB) | ${{ steps.bootimg.outcome }} |"
+          } >> "$GITHUB_STEP_SUMMARY"

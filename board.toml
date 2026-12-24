@@ -311,3 +311,174 @@ unixnu = "../UniXNU"
 
 [package.defconfig]
 "ipados-27.0.1-24A446" = "liuqin_ipados27_defconfig"
+# macOS profile selects the 4 KiB-page liuqin_macos_defconfig (see configs/liuqin_macos_defconfig).
+"macos-27.3-26C5035r" = "liuqin_macos_defconfig"
+
+# macOS 27.3 override (26C5035r): structure mirrors UniXNU-sheng board.toml
+# ["os_overrides"."macos-27.3-26C5035r"], adapted to liuqin (SM8475 / Adreno 730 / ath11k).
+# iPadOS top-level tables are untouched: overrides merge in ARM64, SoC, OS, device order and
+# only this profile sees them. Provenance per line: [sheng] = copied from sheng override,
+# [meng] = kept from liuqin board.toml top level, [infer] = inferred, needs first-boot validation.
+
+["os_overrides"."macos-27.3-26C5035r"."kernel"]
+# [sheng] same fragment set; liuqin keeps the SoC fragment because the device board.toml
+# kernel.archives order is liuqin-specific and the fragments list is liuqin's own.
+"defconfig" = "liuqin_macos_defconfig"
+"config_fragments" = ["arch:configs/common.config", "soc:configs/sm8475.config", "os:configs/macos.config"]
+"archives" = [
+  # [sheng] corecrypto, platform, CPU, pthread: identical in sheng macos override.
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "build-libpthread-kernel.py",
+  # [meng] liuqin storage stack: SM8475 ShengUfs + source storage with the liuqin policy dir.
+  "component:ShengUfs",
+  "build-sheng-source-storage.py --policy-dir scripts/policies/macos-27.3-26C5035r",
+  "component:RamBlock",
+  # [meng] liuqin GPU: Adreno 730 firmware + kits (meng keeps its own fetch/build scripts;
+  # sheng's fetch-adreno-inputs/prepare-sheng-gmu trio is SM8550-specific).
+  "fetch-liuqin-adreno-firmware.py",
+  "build-liuqin-adreno-kits.py",
+  "build-adreno740-accelerator.py",
+  "component:AppleKeyStoreState",
+  # [meng] liuqin Wi-Fi: ath11k archive (sheng uses component:Ath12kWifi instead).
+  "build-liuqin-ath11k.py",
+  # [sheng] same generator as sheng macos override; it selects legacy-display-26C5035r.json
+  # and the other 26C5035r fixtures via UNIXNU_IPSW_BUILD=26C5035r (script already supports it).
+  "build-liuqin-gop-display-27.py",
+]
+
+["os_overrides"."macos-27.3-26C5035r"."kernel"."embedded_components"]
+# [sheng] SoftwareAES and the HID input component are compiled against the 26C5035r fixtures
+# inside build-gop-legacy-display-27.py (meng copy of the script reads the same fixture set).
+"ShengHidInput" = "build-liuqin-gop-display-27.py"
+"SoftwareAES" = "build-liuqin-gop-display-27.py"
+
+["os_overrides"."macos-27.3-26C5035r"."payload"]
+# [sheng] timeout 1, 256 MiB boot image budget for the macOS kernel collection + Data seed + GPU addon.
+"timeout" = 1
+"size_mib" = 256
+# [sheng] base macOS switches; [meng] liuqin additions kept from its iPadOS line
+# (gpu-dcvs trio, cpufreq-l3, battery, board-clock, ca-free-wakeup, armcpu-edge);
+# [infer] appsync/lite/disable-watchdogd are iPadOS-only in sheng and are NOT carried over.
+# touch-fw=1 stays the meng default (panel vendor undecided, pending user confirmation).
+"kernel_args" = [
+  "debug=0x14e", "kt_fixed_zones=120", "-no_slto_panic", "use_contiguous_hint=0",
+  "native-source-storage=1", "native-ufs-root=1",
+  "offline-mobile-graphics-load=1", "offline-mobile-graphics-client=1",
+  "offline-legacy-register=1", "offline-legacy-gop=1", "offline-legacy-unit-scale=2",
+  "offline-legacy-pm=1", "offline-legacy-validate=1", "offline-legacy-transfer=1",
+  "offline-legacy-phase=4", "offline-key-events=1",
+  "aks=1", "aks-sls=3",
+  "offline-hid-input=1", "offline-hid-home=1",
+  "touch=4", "touch-hid=1", "touch-fw=1",
+  "buttons=1", "backlight=1", "cpufreq=4", "cpufreq-l3=1",
+  "smp=1", "dpu-scanout=0",
+  "gpu-power=9", "gpu-metal=1", "gpu-dcvs=1", "gpu-dcvs-min=5", "gpu-dcvs-boost-ms=1200",
+  "thermal=1", "thermal-level=1",
+  "fb-gpu=1", "fb-bgra=1", "no-lc=1", "gpu-addon=1",
+  "ci-mps=0", "log=0",
+  "usb=1", "adsp=2", "battery=1", "audio=5", "wifi=5",
+  "bluetooth=1",
+  "board-clock=3", "vsync=120", "vsync-fixed=1",
+  "ca-triple-buffer=1", "ca-free-wakeup=1",
+  "armcpu-self-ipi=1", "armcpu-edge=1",
+  "data-persist=2",
+]
+
+["os_overrides"."macos-27.3-26C5035r"."payload"."install"]
+# [sheng] Data initialization install entry.
+"title" = "Initialize macOS Data and boot"
+"confirm" = "Erase macOS Data and initialize it from this installation seed?"
+"confirm_titles" = ["Initialize Data and boot"]
+"confirm_args" = ["data-reset=1"]
+
+["os_overrides"."macos-27.3-26C5035r"."payload"."adt"]
+# [infer] chip_id 6050 (T6050, Mac17,11) as in sheng; liuqin iPadOS uses 8142 (iPad17,3).
+# The macOS 27.3 core profile declares product Mac17,11, so the ADT must match it; first boot
+# on hardware must confirm the macOS userspace accepts the identifier.
+"chip_id" = "6050"
+# [sheng] 6 GiB bootstrap window; liuqin has 12 GB DRAM like sheng's larger units.
+"owned_memory_size" = "0x180000000"
+"owned_memory_excluded_ranges" = 64
+# [sheng] DarwinBoot records the payload RAM disk and initrd buffer in the memory map.
+"loader_inputs" = true
+# [sheng] fixed <4 GiB DMA buffers outside the VM allocator. The reserved spans listed in
+# sheng's comment are sheng drivers (ADSP period buffer, Dual-DSI CMD, FastRpc); liuqin keeps
+# the slot budget and an empty reserved list until its own fixed DMA buffers are catalogued.
+"owned_memory_outside_ranges" = 64
+"owned_memory_outside_reserved" = []
+
+["os_overrides"."macos-27.3-26C5035r"."payload"."runtime"]
+# [sheng] macOS runtime target with NativeMetal direct Adreno GPU addon and owner trust.
+"target" = "macos27"
+"build" = "26C5035r"
+"gpu_addon" = true
+"gpu_backend" = "native"
+# [infer] fingerprint omitted: liuqin has no staged fingerprint path yet (sheng has FPC1020).
+# [sheng] Data seed tool is the core make-macos-data-seed.py (macOS owners kept by building as root).
+"data_seed_tool" = "scripts/make-macos-data-seed.py"
+"skip_setup" = true
+# [meng] liuqin userdata is 463.31 GiB; 210 GiB mirrors sheng's sizing rule (clear the root image,
+# sit below the 1 GiB log reserve). Adjust after the first real install measurement.
+"data_gib" = 210
+# [sheng] owner apfs_boot_util for the read-only root container.
+"boot_shims" = true
+# [meng] liuqin audio HAL kept (build-sheng-audio-hal.py) with the macOS deployment target.
+"audio_tool" = "scripts/build-sheng-audio-hal.py"
+"audio_target" = "arm64e-apple-macos27.0"
+# [sheng] Wi-Fi supplicant runs from /private/var/ngpu/bin with target macos27 (macOS wpa userspace).
+"wifi_tool" = "scripts/build-wifi-userspace.py"
+"wifi_target" = "macos27"
+"wifi_bin_prefix" = "bin"
+# [sheng] patched Bluetooth daemon/BlueTool with target macos27.
+"bluetooth_tool" = "scripts/build-bluetooth-userspace.py"
+"bluetooth_target" = "macos27"
+
+["os_overrides"."macos-27.3-26C5035r"]
+# [sheng] remove the iPadOS-only layers; liuqin adds appsync (meng default) and wallpapers.
+"remove" = [
+  "payload.skip_setup_tool",
+  "payload.root_policies",
+  "payload.runtime.wallpapers",
+  "payload.runtime.wifi_launchd_cache",
+  "payload.runtime.appsync",
+  "payload.runtime.apple_auth_compat",
+  "payload.runtime.launchd_job_environment",
+]
+
+["os_overrides"."macos-27.3-26C5035r"."components"]
+# [meng] liuqin component set (QcomGeniSpi, LiuqinWifi path comes from kernel archives) with
+# the macOS-only additions sheng selects: NativeMetal, QcomIris.
+"include" = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "XnuPrelink",
+  "DarwinBoot",
+  "ShengUfs",
+  "QcomGeniSpi",
+  "QcaBluetooth",
+  "RamBlock",
+  "Adreno740",
+  "AdrenoMetal",
+  "AirNir",
+  "GopFramebuffer",
+  "AppleKeyStoreState",
+  "SoftwareAES",
+  "NativeMetal",
+  "QcomIris",
+  "ShengHidInput",
+  "ShengNovatekTouch",
+]
+
+["os_overrides"."macos-27.3-26C5035r"."bootimg"]
+# [sheng] template off, 202375168-byte limit (< 192 MiB) so the macOS boot image still fits
+# the liuqin boot partition.
+"template" = false
+"max_image_bytes" = 202375168
+
+# [infer] kernel.prelink.roots for macOS are taken from the core macos-27.3-26C5035r profile
+# (profiles/os/macos-27.3-26C5035r/profile.toml [kernel][prelink].roots, pinned
+# 8542980d02b4d2cc5c32ee3542de1760b2562aac), which the OS layer already supplies. No device
+# override is added unless liuqin's USB/Wi-Fi closure proves to need one.
