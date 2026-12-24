@@ -189,8 +189,10 @@ jobs:
           # (sheng prepare-macos-install.py precedent). The OS image comes from the macOS IPSW.
           if [ ! -f "$DATA_SEED" ]; then
             os_image=$(./unixnu ipsw fetch OS --os "$OS_PROFILE" | tail -1)
-            sudo python3 ../device/../UniXNU/scripts/make-macos-data-seed.py \
-              --unixnu . \
+            echo "OS image: $os_image"
+            test -n "$os_image" && test -e "$os_image"
+            mkdir -p "$(dirname "$DATA_SEED")"
+            sudo python3 scripts/make-macos-data-seed.py \
               "$os_image" "$DATA_SEED" \
               --gib 210 --skip-setup --user-stdin --auto-login \
               <<< '{"name": "unixnu", "password": "'"${UNIXNU_LAB_PASSWORD:?Set UNIXNU_LAB_PASSWORD}"'"}'
