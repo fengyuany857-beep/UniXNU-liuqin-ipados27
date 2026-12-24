@@ -51,6 +51,7 @@ archives = [
   "component:RamBlock",
   "fetch-liuqin-adreno-firmware.py",
   "build-liuqin-adreno-kits.py",
+  "component:Adreno740",
   "build-adreno740-accelerator.py",
   "component:AppleKeyStoreState",
   "build-liuqin-ath11k.py",
@@ -340,6 +341,7 @@ unixnu = "../UniXNU"
   # sheng's fetch-adreno-inputs/prepare-sheng-gmu trio is SM8550-specific).
   "fetch-liuqin-adreno-firmware.py",
   "build-liuqin-adreno-kits.py",
+  "component:Adreno740",
   "build-adreno740-accelerator.py",
   "component:AppleKeyStoreState",
   # [meng] liuqin Wi-Fi: ath11k archive (sheng uses component:Ath12kWifi instead).
@@ -428,10 +430,9 @@ unixnu = "../UniXNU"
 # [meng] liuqin audio HAL kept (build-sheng-audio-hal.py) with the macOS deployment target.
 "audio_tool" = "scripts/build-sheng-audio-hal.py"
 "audio_target" = "arm64e-apple-macos27.0"
-# [sheng] Wi-Fi supplicant runs from /private/var/ngpu/bin with target macos27 (macOS wpa userspace).
-"wifi_tool" = "scripts/build-wifi-userspace.py"
-"wifi_target" = "macos27"
-"wifi_bin_prefix" = "bin"
+# Wi-Fi userspace supplicant deferred: sheng's scripts/build-wifi-userspace.py is
+# ath12k-specific and does not exist in this repo; liuqin ath11k macOS supplicant
+# is a later adaptation step (kernel wifi=5 stays on).
 # [sheng] patched Bluetooth daemon/BlueTool with target macos27.
 "bluetooth_tool" = "scripts/build-bluetooth-userspace.py"
 "bluetooth_target" = "macos27"

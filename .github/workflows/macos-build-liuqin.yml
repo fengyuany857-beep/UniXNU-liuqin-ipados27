@@ -176,7 +176,9 @@ jobs:
         id: data-cache
         uses: actions/cache/restore@v4
         with:
-          path: UniXNU/build/liuqin-macos-data.dbr
+          path: |
+            UniXNU/build/liuqin-macos-data.dbr
+            UniXNU/build/liuqin-macos-data.dbr.json
           key: liuqin-macos27-data-seed-v1-210g-26C5035r
 
       - name: Prepare macOS Data seed (make-macos-data-seed)
@@ -197,6 +199,25 @@ jobs:
               --gib 210 --skip-setup --user-stdin --auto-login \
               <<< '{"name": "unixnu", "password": "'"${UNIXNU_LAB_PASSWORD:?Set UNIXNU_LAB_PASSWORD}"'"}'
             sudo chown "$(id -u)" "$DATA_SEED"
+          fi
+          # core make-macos-data-seed.py writes no sidecar JSON; derive the Data
+          # volume UUID from the seed APFS header (same logic as core seed_uuid()).
+          if [ ! -f "${DATA_SEED}.json" ]; then
+            python3 - <<'PY'
+          import importlib.util, json, uuid
+          from pathlib import Path
+          spec = importlib.util.spec_from_file_location('pr', 'drivers/DarwinBoot/Test/packed_ramdisk.py')
+          m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+          seed = Path('build/liuqin-macos-data.dbr')
+          identities = set()
+          for _, data in m.regions(seed.read_bytes())[1]:
+              for at in range(0, len(data), 4096):
+                  if data[at:at+4096][32:36] == b'APSB':
+                      identities.add(str(uuid.UUID(bytes=bytes(data[at+240:at+256]))).upper())
+          assert len(identities) == 1, identities
+          Path('build/liuqin-macos-data.dbr.json').write_text(json.dumps(
+              dict(data_ramdisk=str(seed), uuid=identities.pop(), bytes=seed.stat().st_size), indent=2) + '\n')
+          PY
           fi
           test -f "${DATA_SEED}.json"
 
@@ -226,7 +247,9 @@ jobs:
         if: steps.data-cache.outputs.cache-hit != 'true' && steps.data.outcome == 'success'
         uses: actions/cache/save@v4
         with:
-          path: UniXNU/build/liuqin-macos-data.dbr
+          path: |
+            UniXNU/build/liuqin-macos-data.dbr
+            UniXNU/build/liuqin-macos-data.dbr.json
           key: liuqin-macos27-data-seed-v1-210g-26C5035r
 
       - name: Build liuqin.dtb
@@ -302,10 +325,13 @@ jobs:
             --data-ramdisk "$DATA_SEED" \
             "${EXTRA_ARGS[@]}"
           if [ "${{ steps.runtime-cache.outputs.cache-hit }}" != "true" ]; then
-            RT_DIR="out/liuqin/macos-27.3-26C5035r/$DEFCONFIG/runtime"
+            RT_DIR="out/liuqin/macos-27.3-26C5035r/liuqin_macos/runtime"
             mkdir -p "$CACHE_DIR"
             cp "$RT_DIR/gpuaddon.bin" "$CACHE_DIR/gpuaddon.bin"
-            cp "$RT_DIR/owner-trust.bundle" "$CACHE_DIR/owner-trust.bundle"
+            for b in owner-trust bluetooth-owner-trust wifi-owner-trust; do
+              [ -f "$RT_DIR/$b.bundle" ] && cp "$RT_DIR/$b.bundle" "$CACHE_DIR/owner-trust.bundle" && break
+            done
+            test -f "$CACHE_DIR/owner-trust.bundle"
             ls -lh "$CACHE_DIR"
           fi
 
