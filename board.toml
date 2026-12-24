@@ -450,7 +450,9 @@ unixnu = "../UniXNU"
 
 ["os_overrides"."macos-27.3-26C5035r"."components"]
 # [meng] liuqin component set (QcomGeniSpi, LiuqinWifi path comes from kernel archives) with
-# the macOS-only additions sheng selects: NativeMetal, QcomIris.
+# sheng macOS also selects NativeMetal and QcomIris, but both are sheng-device-repo
+# components (SM8550) absent from pinned core 8542980d and from this repo; liuqin GPU
+# stays on the Adreno740/AdrenoMetal/AirNir Turnip route, so they are not included.
 "include" = [
   "ArmDTPlatform",
   "ArmCpu",
@@ -466,8 +468,6 @@ unixnu = "../UniXNU"
   "GopFramebuffer",
   "AppleKeyStoreState",
   "SoftwareAES",
-  "NativeMetal",
-  "QcomIris",
   "ShengHidInput",
   "ShengNovatekTouch",
 ]
