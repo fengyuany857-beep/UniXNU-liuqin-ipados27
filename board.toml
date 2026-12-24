@@ -326,6 +326,17 @@ unixnu = "../UniXNU"
 # kernel.archives order is liuqin-specific and the fragments list is liuqin's own.
 "defconfig" = "liuqin_macos_defconfig"
 "config_fragments" = ["arch:configs/common.config", "soc:configs/sm8475.config", "os:configs/macos.config"]
+# [meng] Keep the top-level arch -> soc -> os order (soc already precedes os,
+# so sheng-platform-power.patch is applied before the OS layer's
+# zzz-boot-progress.patch). Only the device layer differs for macOS: the core
+# macOS OS series already carries five of these patches byte-identically and
+# macos-verbose-text-console.patch conflicts with verbose-text-console.patch.
+"patch_series" = [
+  "arch:patches/xnu/series",
+  "soc:patches/xnu-12377/series",
+  "os:patches/xnu/series",
+  "device:patches/xnu-12377/series-macos",
+]
 "archives" = [
   # [sheng] corecrypto, platform, CPU, pthread: identical in sheng macos override.
   "build-corecrypto-14.py",
