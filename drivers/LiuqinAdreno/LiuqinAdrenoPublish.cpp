@@ -25,7 +25,11 @@ extern "C" volatile uint32_t native_adreno_table_switches[8];
 /* Strong definitions for optional board hooks declared weak_import in
  * NativeAdrenoPublish/Submit; avoids arm64e chained fixup imports in XnuPrelink. */
 extern "C" int boot_log_export_put(uint32_t, uint32_t, uint32_t, const void *, uint32_t) { return -1; }
+/* On macOS (XNU_TARGET_OS_OSX) xnu's IOMemoryDescriptor.cpo already exports
+ * this symbol; a duplicate here breaks the mach.development link. */
+#if !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX)
 extern "C" kern_return_t iokit_physical_descriptor_close_notify(IOMemoryDescriptor *, void (*)(void *), void *) { return KERN_NOT_SUPPORTED; }
+#endif
 extern "C" { volatile uint32_t native_gpu_dcvs[15]; }
 
 namespace {

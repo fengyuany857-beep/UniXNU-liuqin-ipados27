@@ -21,10 +21,14 @@ extern "C" IOReturn unixnu_armcpu_spi_mask_refuse(uint32_t, bool)
 {
     return kIOReturnUnsupported;
 }
+// On macOS (XNU_TARGET_OS_OSX) xnu's machine_routines.o already exports
+// ml_static_mfree_prepare; keep this stub for iPadOS builds only.
+#if !(defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX)
 extern "C" bool ml_static_mfree_prepare(vm_offset_t, vm_size_t)
 {
     return false;
 }
+#endif
 
 extern kmod_info_t g_kernel_kmod_info;
 extern "C" void source_storage_base_init(void) __asm__("__GLOBAL__sub_I_IOBlockStorageDevice.cpp");
