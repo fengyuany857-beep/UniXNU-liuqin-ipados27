@@ -1,0 +1,169 @@
+# Codemagic kernel-only build for liuqin macOS 27.3 (parallel to GitHub Actions).
+# Requires environment variable UNIXNU_LAB_PASSWORD set in Codemagic UI
+# (Application environment variables, secure). No secrets in this file.
+workflows:
+  liuqin-macos-kernel:
+    name: liuqin macOS 27.3 kernel
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: latest
+      vars:
+        DEFCONFIG: liuqin_macos_defconfig
+        OS_PROFILE: macos-27
+        OS_BUILD: 26C5035r
+        DATA_SEED: build/liuqin-macos-data.dbr
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        HOMEBREW_NO_ENV_HINTS: "1"
+    cache:
+      cache_paths:
+        - $HOME/cm-cache
+    scripts:
+      - name: Toolchain report
+        script: |
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version || true
+          df -h .
+      - name: Stage workspace layout
+        script: |
+          set -e
+          WORK="$HOME/cm-work"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          cp -R "$CM_BUILD_DIR" "$WORK/device"
+          cp -R "$WORK/device/soc/sm8475" "$WORK/UniXNU-sm8475-common"
+          git clone --depth 1 https://github.com/UniXNU/UniXNU.git "$WORK/UniXNU"
+          cd "$WORK/UniXNU"
+          git fetch --depth 1 origin 8542980d02b4d2cc5c32ee3542de1760b2562aac
+          git checkout 8542980d02b4d2cc5c32ee3542de1760b2562aac
+          git submodule update --init --recursive --depth 1
+          shopt -s nullglob
+          for patch in ../device/patches/unixnu/*.patch; do
+            echo "Applying $(basename "$patch")"
+            git apply "$patch"
+          done
+          echo "WORK=$WORK" >> "$CM_ENV"
+          echo "UNIXNU_DEVICE=$WORK/device" >> "$CM_ENV"
+      - name: Install host tools
+        script: |
+          set -e
+          brew install llvm lld mtools dtc nasm glslang bison shaderc spirv-tools blacktop/tap/ipsw unifdef || true
+          for t in llvm lld bison unifdef; do
+            echo "PATH=$(brew --prefix $t)/bin:$PATH" >> "$CM_ENV"
+          done
+          python3 --version
+      - name: Resolve configuration and fetch sources
+        script: |
+          set -e
+          cd "$WORK/UniXNU"
+          ./unixnu defconfig "$DEFCONFIG" -D ../device --os "$OS_PROFILE"
+          ./unixnu fetch --os "$OS_PROFILE"
+          ./unixnu status --json -D ../device --os "$OS_PROFILE" | tee "$HOME/status.json"
+      - name: Prepare macOS Data seed
+        script: |
+          set -e
+          cd "$WORK/UniXNU"
+          mkdir -p "$HOME/cm-cache"
+          if [ -f "$HOME/cm-cache/liuqin-macos-data.dbr" ]; then
+            mkdir -p build
+            cp "$HOME/cm-cache/liuqin-macos-data.dbr" "$DATA_SEED"
+            cp "$HOME/cm-cache/liuqin-macos-data.dbr.json" "$DATA_SEED.json" || true
+          fi
+          if [ ! -f "$DATA_SEED" ]; then
+            os_image=$(./unixnu ipsw fetch OS --os "$OS_PROFILE" | tail -1)
+            echo "OS image: $os_image"
+            test -n "$os_image" && test -e "$os_image"
+            case "$os_image" in
+              *.aea)
+                os_image=$(python3 -c "import importlib.util,sys; from pathlib import Path; spec=importlib.util.spec_from_file_location('ipsw','scripts/unixnu/ipsw.py'); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); print(m.decrypt_aea(Path(sys.argv[1])))" "$os_image")
+                echo "Decrypted OS image: $os_image"
+                test -n "$os_image" && test -e "$os_image"
+                ;;
+            esac
+            mkdir -p "$(dirname "$DATA_SEED")"
+            sudo python3 scripts/make-macos-data-seed.py \
+              "$os_image" "$DATA_SEED" \
+              --gib 210 --skip-setup --user-stdin --auto-login \
+              <<< '{"name": "unixnu", "password": "'"${UNIXNU_LAB_PASSWORD:?Set UNIXNU_LAB_PASSWORD in Codemagic UI}"'"}'
+            sudo chown "$(id -u)" "$DATA_SEED"
+          fi
+          if [ ! -f "${DATA_SEED}.json" ]; then
+            python3 - <<'PY'
+          import importlib.util, json, uuid
+          from pathlib import Path
+          spec = importlib.util.spec_from_file_location('pr', 'drivers/DarwinBoot/Test/packed_ramdisk.py')
+          m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+          seed = Path('build/liuqin-macos-data.dbr')
+          identities = set()
+          for _, data in m.regions(seed.read_bytes())[1]:
+              for at in range(0, len(data), 4096):
+                  if data[at:at+4096][32:36] == b'APSB':
+                      identities.add(str(uuid.UUID(bytes=bytes(data[at+240:at+256]))).upper())
+          assert len(identities) == 1, identities
+          Path('build/liuqin-macos-data.dbr.json').write_text(json.dumps(
+              dict(data_ramdisk=str(seed), uuid=identities.pop(), bytes=seed.stat().st_size), indent=2) + '\n')
+          PY
+          fi
+          test -f "${DATA_SEED}.json"
+          cp "$DATA_SEED" "$HOME/cm-cache/liuqin-macos-data.dbr"
+          cp "$DATA_SEED.json" "$HOME/cm-cache/liuqin-macos-data.dbr.json"
+      - name: Bind Data volume UUID
+        script: |
+          set -e
+          cd "$WORK/UniXNU"
+          python3 - <<'PY'
+          import json, re
+          from pathlib import Path
+          seed = json.loads(Path('build/liuqin-macos-data.dbr.json').read_text())
+          config = Path('../device/configs/liuqin_macos_defconfig')
+          text = config.read_text()
+          if 'CONFIG_XNU_OWNER_DATA_MOUNT=y' not in text:
+              text += 'CONFIG_XNU_OWNER_DATA_MOUNT=y\n'
+          value = f'CONFIG_XNU_OWNER_DATA_VOLUME_UUID="{seed["uuid"]}"'
+          if re.search(r'^CONFIG_XNU_OWNER_DATA_VOLUME_UUID=', text, re.M):
+              text = re.sub(r'^CONFIG_XNU_OWNER_DATA_VOLUME_UUID=.*$', value, text, flags=re.M)
+          else:
+              text += value + '\n'
+          config.write_text(text)
+          print('Bound Data UUID', seed['uuid'], 'seed bytes', seed['bytes'])
+          PY
+          ./unixnu defconfig "$DEFCONFIG" -D ../device --os "$OS_PROFILE"
+      - name: Build liuqin.dtb
+        script: |
+          set -e
+          cd "$WORK/device"
+          python3 scripts/build-liuqin-dtb.py
+      - name: Fetch ath11k sources
+        script: |
+          set -e
+          cd "$WORK"
+          git clone --depth 1 https://github.com/UniXNU/Ath12kWifi.git ath12k-shared
+          git clone --depth 1 --branch v7.0.14 --filter=blob:none --sparse https://github.com/gregkh/linux.git linux-ath11k
+          git -C linux-ath11k sparse-checkout set \
+            drivers/net/wireless/ath \
+            drivers/bus/mhi \
+            drivers/soc/qcom \
+            include/linux \
+            include/net \
+            include/uapi/linux \
+            include/kunit \
+            include/crypto \
+            lib
+      - name: Build kernel and prelink
+        script: |
+          set -e
+          cd "$WORK/UniXNU"
+          LIUQIN_ATH12K_SHARED="$WORK/ath12k-shared" \
+          LIUQIN_LINUX_ATH11K="$WORK/linux-ath11k" \
+            ./unixnu build kernel -D ../device --os "$OS_PROFILE"
+      - name: Collect logs
+        script: |
+          mkdir -p "$CM_BUILD_DIR/cm-artifacts"
+          cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" || true
+          find "$WORK/UniXNU/out/liuqin" \( -name '*.log' -o -name 'kernel.json' \) \
+            -exec cp {} "$CM_BUILD_DIR/cm-artifacts/" \; 2>/dev/null || true
+          ls -la "$CM_BUILD_DIR/cm-artifacts"
+    artifacts:
+      - cm-artifacts/*
