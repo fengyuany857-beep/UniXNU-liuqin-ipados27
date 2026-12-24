@@ -59,6 +59,7 @@ workflows:
       - name: Resolve configuration and fetch sources
         script: |
           set -e
+          trap 'mkdir -p "$CM_BUILD_DIR/cm-artifacts"; cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" 2>/dev/null || true' EXIT
           cd "$WORK/UniXNU"
           ./unixnu defconfig "$DEFCONFIG" -D ../device --os "$OS_PROFILE"
           ./unixnu fetch --os "$OS_PROFILE"
@@ -66,6 +67,7 @@ workflows:
       - name: Prepare macOS Data seed
         script: |
           set -e
+          trap 'mkdir -p "$CM_BUILD_DIR/cm-artifacts"; cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" 2>/dev/null || true' EXIT
           cd "$WORK/UniXNU"
           mkdir -p "$HOME/cm-cache"
           if [ -f "$HOME/cm-cache/liuqin-macos-data.dbr" ]; then
@@ -114,6 +116,7 @@ workflows:
       - name: Bind Data volume UUID
         script: |
           set -e
+          trap 'mkdir -p "$CM_BUILD_DIR/cm-artifacts"; cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" 2>/dev/null || true' EXIT
           cd "$WORK/UniXNU"
           python3 - <<'PY'
           import json, re
@@ -135,11 +138,13 @@ workflows:
       - name: Build liuqin.dtb
         script: |
           set -e
+          trap 'mkdir -p "$CM_BUILD_DIR/cm-artifacts"; cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" 2>/dev/null || true' EXIT
           cd "$WORK/device"
           python3 scripts/build-liuqin-dtb.py
       - name: Fetch ath11k sources
         script: |
           set -e
+          trap 'mkdir -p "$CM_BUILD_DIR/cm-artifacts"; cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" 2>/dev/null || true' EXIT
           cd "$WORK"
           git clone --depth 1 https://github.com/UniXNU/Ath12kWifi.git ath12k-shared
           git clone --depth 1 --branch v7.0.14 --filter=blob:none --sparse https://github.com/gregkh/linux.git linux-ath11k
@@ -157,44 +162,33 @@ workflows:
         script: |
           set -euo pipefail
           cd "$WORK/UniXNU"
-          mkdir -p "$CM_BUILD_DIR/cm-artifacts"
+          mkdir -p "$CM_BUILD_DIR/cm-artifacts/out-logs"
           LOG="$CM_BUILD_DIR/cm-artifacts/build-kernel.log"
           : > "$LOG"
+          collect_logs() {
+            set +e
+            cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" 2>/dev/null || true
+            if [ -d "$WORK/UniXNU/out/liuqin" ]; then
+              find "$WORK/UniXNU/out/liuqin" \( -name '*.log' -o -name 'kernel.json' \) \
+                -exec cp {} "$CM_BUILD_DIR/cm-artifacts/out-logs/" \; 2>/dev/null || true
+            fi
+            echo "build-kernel.log: $(wc -l < "$LOG" 2>/dev/null || echo 0) lines"
+            ls -la "$CM_BUILD_DIR/cm-artifacts" "$CM_BUILD_DIR/cm-artifacts/out-logs" || true
+          }
           set +e
           LIUQIN_ATH12K_SHARED="$WORK/ath12k-shared" \
           LIUQIN_LINUX_ATH11K="$WORK/linux-ath11k" \
             ./unixnu build kernel -D ../device --os "$OS_PROFILE" 2>&1 | tee -a "$LOG"
           status=${PIPESTATUS[0]}
           set -e
+          # Write artifacts before exiting: Codemagic gathers artifacts after
+          # scripts finish and still publishes them for failed builds.
+          collect_logs
           if [ "$status" -ne 0 ]; then
             echo "===== Build kernel and prelink failed (exit $status); last 200 lines of $LOG =====" >&2
             tail -n 200 "$LOG" >&2
             exit "$status"
           fi
-      - name: Collect logs
-        script: |
-          # runs on failure too via post_build below; kept for success path
-          mkdir -p "$CM_BUILD_DIR/cm-artifacts"
-          cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" || true
-          find "$WORK/UniXNU/out/liuqin" \( -name '*.log' -o -name 'kernel.json' \) \
-            -exec cp {} "$CM_BUILD_DIR/cm-artifacts/" \; 2>/dev/null || true
-          ls -la "$CM_BUILD_DIR/cm-artifacts"
-    post_build:
-      - name: Collect full build logs (also on failure)
-        script: |
-          set +e
-          mkdir -p "$CM_BUILD_DIR/cm-artifacts/out-logs"
-          cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" 2>/dev/null || true
-          WORK_DIR="${WORK:-$HOME/cm-work}"
-          if [ -d "$WORK_DIR/UniXNU/out/liuqin" ]; then
-            find "$WORK_DIR/UniXNU/out/liuqin" \( -name '*.log' -o -name 'kernel.json' \) \
-              -exec cp {} "$CM_BUILD_DIR/cm-artifacts/out-logs/" \; 2>/dev/null || true
-          fi
-          if [ -f "$CM_BUILD_DIR/cm-artifacts/build-kernel.log" ]; then
-            echo "build-kernel.log: $(wc -l < "$CM_BUILD_DIR/cm-artifacts/build-kernel.log") lines"
-          fi
-          ls -la "$CM_BUILD_DIR/cm-artifacts" || true
-          true
     artifacts:
       - cm-artifacts/*
       - cm-artifacts/build-kernel.log
