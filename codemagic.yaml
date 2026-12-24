@@ -51,7 +51,7 @@ workflows:
       - name: Install host tools
         script: |
           set -e
-          brew install llvm lld mtools dtc nasm glslang bison shaderc spirv-tools blacktop/tap/ipsw unifdef || true
+          brew install llvm lld mtools dtc nasm glslang bison shaderc spirv-tools blacktop/tap/ipsw unifdef ninja
           for t in llvm lld bison unifdef; do
             echo "PATH=$(brew --prefix $t)/bin:$PATH" >> "$CM_ENV"
           done
@@ -162,6 +162,7 @@ workflows:
             ./unixnu build kernel -D ../device --os "$OS_PROFILE"
       - name: Collect logs
         script: |
+          # runs on failure too via post_build below; kept for success path
           mkdir -p "$CM_BUILD_DIR/cm-artifacts"
           cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" || true
           find "$WORK/UniXNU/out/liuqin" \( -name '*.log' -o -name 'kernel.json' \) \
