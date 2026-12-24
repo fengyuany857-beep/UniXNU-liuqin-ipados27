@@ -16,5 +16,5 @@ bool sheng_ethernet_wifi_attach(int (*output)(mbuf_t), int (*request)(unsigned l
   return false;   // no Ethernet controller carries the module's frames
 }
 void sheng_ethernet_wifi_link(bool up) { (void)up; }
-ifnet_t sheng_ethernet_ifnet(void) { return NULL; }
+ifnet_t sheng_ethernet_ifnet(void) { return nullptr; }
 }
