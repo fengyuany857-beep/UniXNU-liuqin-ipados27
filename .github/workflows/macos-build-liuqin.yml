@@ -193,6 +193,15 @@ jobs:
             os_image=$(./unixnu ipsw fetch OS --os "$OS_PROFILE" | tail -1)
             echo "OS image: $os_image"
             test -n "$os_image" && test -e "$os_image"
+            # ipsw fetch returns the AEA-encrypted image; decrypt via core helper
+            # (ipsw fw aea --key + /usr/bin/aea) before hdiutil can mount it.
+            case "$os_image" in
+              *.aea)
+                os_image=$(python3 -c "import importlib.util,sys; from pathlib import Path; spec=importlib.util.spec_from_file_location('ipsw','scripts/unixnu/ipsw.py'); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); print(m.decrypt_aea(Path(sys.argv[1])))" "$os_image")
+                echo "Decrypted OS image: $os_image"
+                test -n "$os_image" && test -e "$os_image"
+                ;;
+            esac
             mkdir -p "$(dirname "$DATA_SEED")"
             sudo python3 scripts/make-macos-data-seed.py \
               "$os_image" "$DATA_SEED" \
