@@ -920,6 +920,17 @@ if wifi_linked.is_file() and (wifi_shared / 'include/nw_abi.h').is_file():
          board_dir / 'WifiNet.o', board_dir / 'WifiNet.late.o'])
     input_objects += [board_dir / 'LiuqinWifiPlatform.o', board_dir / 'WifiNet.late.o', wifi_linked]
     print('Wi-Fi (liuqin QCA6490): LiuqinWifiPlatform + WifiNet + LiuqinAth11k-linked.o')
+    if MACOS:
+        # macOS WifiNet.cpp is carried by ShengEthernet (sheng device repository), which this board does not build yet;
+        # without these the kernel link stops at the three sheng_ethernet_* imports of WifiNet.late.o. They report
+        # "no controller" and WifiNet.cpp logs that and returns (Wi-Fi is not available on macOS here for now).
+        compile_cpp(KITS / 'LiuqinMacosWifiStubs.cpp', board_dir / 'LiuqinMacosWifiStubs.o', wifi_flags)
+        input_objects.append(board_dir / 'LiuqinMacosWifiStubs.o')
+# The macOS kernel's exit() calls the board's native_exit_trace behind a weak_import (core
+# macos-droidvm-k27-parity.patch); an arm64e kernel link cannot leave a weak import undefined.
+if MACOS:
+    compile_c(KITS / 'NativeExitTraceDefault.c', board_dir / 'NativeExitTraceDefault.o', 'bsd/DEVELOPMENT/kern_exit.o.json')
+    input_objects.append(board_dir / 'NativeExitTraceDefault.o')
 print(f'Board drivers (liuqin): {len(board_objects)} objects + USB OTG ({len(usb_bindings)} XDCI/XHCI bindings)')
 
 # Archive owned GOP framebuffer + AppleKeyStoreState + Stage 4A input/backlight/cpufreq objects.
