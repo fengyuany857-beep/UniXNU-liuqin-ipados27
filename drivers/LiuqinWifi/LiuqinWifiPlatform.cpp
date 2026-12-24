@@ -23,6 +23,7 @@ boolean_t pmap_valid_page(ppnum_t);
 void pmap_set_cache_attributes(ppnum_t,unsigned int);
 unsigned int pmap_cache_attributes(ppnum_t);
 kern_return_t clear_wait(thread_t, wait_result_t);
+extern "C" kern_return_t thread_terminate(thread_t);
 int armcpu_spi_attach(uint32_t, bool, void (*)(void *), void *, uint32_t *, uint64_t *);
 void pong11_lx_irq_raise_all(void);
 void sheng_wifi_net_start(const uint8_t mac[6]);

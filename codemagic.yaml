@@ -155,11 +155,22 @@ workflows:
             lib
       - name: Build kernel and prelink
         script: |
-          set -e
+          set -euo pipefail
           cd "$WORK/UniXNU"
+          mkdir -p "$CM_BUILD_DIR/cm-artifacts"
+          LOG="$CM_BUILD_DIR/cm-artifacts/build-kernel.log"
+          : > "$LOG"
+          set +e
           LIUQIN_ATH12K_SHARED="$WORK/ath12k-shared" \
           LIUQIN_LINUX_ATH11K="$WORK/linux-ath11k" \
-            ./unixnu build kernel -D ../device --os "$OS_PROFILE"
+            ./unixnu build kernel -D ../device --os "$OS_PROFILE" 2>&1 | tee -a "$LOG"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "===== Build kernel and prelink failed (exit $status); last 200 lines of $LOG =====" >&2
+            tail -n 200 "$LOG" >&2
+            exit "$status"
+          fi
       - name: Collect logs
         script: |
           # runs on failure too via post_build below; kept for success path
@@ -168,5 +179,24 @@ workflows:
           find "$WORK/UniXNU/out/liuqin" \( -name '*.log' -o -name 'kernel.json' \) \
             -exec cp {} "$CM_BUILD_DIR/cm-artifacts/" \; 2>/dev/null || true
           ls -la "$CM_BUILD_DIR/cm-artifacts"
+    post_build:
+      scripts:
+        - name: Collect full build logs (also on failure)
+          script: |
+            set +e
+            mkdir -p "$CM_BUILD_DIR/cm-artifacts/out-logs"
+            cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" 2>/dev/null || true
+            WORK_DIR="${WORK:-$HOME/cm-work}"
+            if [ -d "$WORK_DIR/UniXNU/out/liuqin" ]; then
+              find "$WORK_DIR/UniXNU/out/liuqin" \( -name '*.log' -o -name 'kernel.json' \) \
+                -exec cp {} "$CM_BUILD_DIR/cm-artifacts/out-logs/" \; 2>/dev/null || true
+            fi
+            if [ -f "$CM_BUILD_DIR/cm-artifacts/build-kernel.log" ]; then
+              echo "build-kernel.log: $(wc -l < "$CM_BUILD_DIR/cm-artifacts/build-kernel.log") lines"
+            fi
+            ls -la "$CM_BUILD_DIR/cm-artifacts" || true
+            true
     artifacts:
       - cm-artifacts/*
+      - cm-artifacts/build-kernel.log
+      - cm-artifacts/out-logs/*

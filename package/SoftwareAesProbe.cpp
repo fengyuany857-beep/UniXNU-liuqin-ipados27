@@ -12,6 +12,7 @@
 #include <kern/thread.h>
 
 extern kmod_info_t g_kernel_kmod_info;
+extern "C" kern_return_t thread_terminate(thread_t);
 extern "C" void native_aes_static_init(void) __asm__("__GLOBAL__sub_I_NativeAES.cpp");
 // 0 not run, 1 started (NativeAES registered itself), negative: the step that failed.
 extern "C" volatile int sheng_software_aes_state = 0;

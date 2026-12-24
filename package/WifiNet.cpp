@@ -64,6 +64,8 @@ extern "C" void sheng_wifi_wake(void);   // WifiProbe.cpp: the WiFi thread sends
 extern "C" int sheng_kev_post(struct kev_msg *) __asm__("_kev_post_msg");
 extern "C" int boot_kthread_report(const char *name, char *out, unsigned size);   // BootUiTraceProbe.c
 extern "C" unsigned boot_cpu_kick(char *out, unsigned size);                      // BootUiTraceProbe.c
+// thread.h declares this only under MACH_KERNEL_PRIVATE; the IOKit compile recipe used for this file does not define it.
+extern "C" kern_return_t thread_terminate(thread_t);
 
 namespace {
 
@@ -176,8 +178,8 @@ void post_event(uint32_t code, const void *payload, size_t length) {
   msg.vendor_code = KEV_VENDOR_APPLE; msg.kev_class = 6; msg.kev_subclass = 1; msg.event_code = code;
   msg.dv[0].data_length = sizeof name; msg.dv[0].data_ptr = name;
   msg.dv[1].data_length = static_cast<uint32_t>(length); msg.dv[1].data_ptr = const_cast<void *>(payload);
-  const int error = sheng_kev_post(&msg);
-  if (code != kEvScanDone || error) log(6, "wifi-net: event %u bytes %u -> %d", code, static_cast<unsigned>(length), error);
+  const int kev_error = sheng_kev_post(&msg);
+  if (code != kEvScanDone || kev_error) log(6, "wifi-net: event %u bytes %u -> %d", code, static_cast<unsigned>(length), kev_error);
 }
 // link state for the network configuration: the interface's flags and the stack's own link events
 void post_link(bool up) {
@@ -386,11 +388,11 @@ void flush_rx() {
     gRxHead = gRxTail = nullptr; gRxPendingPackets = gRxPendingBytes = 0;
     struct ifnet_stat_increment_param inc{}; inc.packets_in = count; inc.bytes_in = bytes;
     const uint64_t began = rx_now();
-    const errno_t error = ifnet_input(gIf, packets, &inc);
+    const errno_t rx_error = ifnet_input(gIf, packets, &inc);
     gRxTime.input += rx_now() - began;
     gRxBatches++; if (count > gRxLargestBatch) gRxLargestBatch = count;
     gRxBatchSizes[count >= 64 ? 6 : count >= 32 ? 5 : count >= 16 ? 4 : count >= 8 ? 3 : count >= 4 ? 2 : count >= 2 ? 1 : 0]++;
-    if (error) { gRxErrors += count; gRxLastError = error; } else gRxFrames += count;
+    if (rx_error) { gRxErrors += count; gRxLastError = rx_error; } else gRxFrames += count;
   }
   // The spare packets of a refill (at most 15) wait for the next batch instead of being freed and allocated again around every
   // batch of a few frames. They are parked where the traffic thread finds them: it frees them when a second passes without a batch.
@@ -543,18 +545,18 @@ int copy_association(const apple80211req &rq, assoc_parameters &out) {
     return EINVAL;
   }
   union { assoc_request legacy; assoc_request27 current; } wire;
-  int error = copy_in(rq, &wire, sizeof wire);
-  if (!error) {
+  int copy_error = copy_in(rq, &wire, sizeof wire);
+  if (!copy_error) {
     if (rq.req_len == sizeof(assoc_request27)) {
-      if (wire.current.version != 1) error = EINVAL;
+      if (wire.current.version != 1) copy_error = EINVAL;
       else { out = wire.current.network; log(6, "wifi-net: join auth lower %x upper %x", wire.current.auth_lower, wire.current.auth_upper); }
     } else {
-      if (wire.legacy.version != 1) error = EINVAL;
+      if (wire.legacy.version != 1) copy_error = EINVAL;
       else { out = wire.legacy.network; log(6, "wifi-net: join auth lower %x upper %x", wire.legacy.auth_lower, wire.legacy.auth_upper); }
     }
   }
   memset(&wire, 0, sizeof wire);
-  return error;
+  return copy_error;
 }
 unsigned gResultsShown;
 // The regulatory country as the access points announce it (802.11d: the Country element, id 7, of the strongest network that has one), else "XX".
@@ -647,7 +649,7 @@ int apple80211(bool set, apple80211req &rq) {
     case kAssociate: {
       assoc_parameters a{};
       struct Clear { assoc_parameters &p; ~Clear() { memset(&p, 0, sizeof p); } } clear{a};
-      int error = copy_association(rq, a); if (error) return error;
+      int assoc_error = copy_association(rq, a); if (assoc_error) return assoc_error;
       if (!a.ssid_length || a.ssid_length > 32 || a.key_length > 64) return EINVAL;
       // The station accepts open networks, WPA passphrases and a 32-byte PMK.
       // Do not silently interpret an unknown cipher as a password or an open network.
@@ -663,7 +665,7 @@ int apple80211(bool set, apple80211req &rq) {
         // A matching name does not authenticate the supplied credential.
         // Each explicit request must obtain its own authorization result.
         log(6, "wifi-net: switching network: draining state %u", current.state);
-        int error = drain_disconnect(); if (error) return error;
+        int drain_error = drain_disconnect(); if (drain_error) return drain_error;
         if (!gPower) return ENETDOWN;
       }
       char pass[65]; memset(pass, 0, sizeof pass); if (hasKey) memcpy(pass, a.key, a.key_length);

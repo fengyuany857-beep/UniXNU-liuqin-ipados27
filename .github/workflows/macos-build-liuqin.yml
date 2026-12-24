@@ -288,7 +288,20 @@ jobs:
         env:
           LIUQIN_ATH12K_SHARED: ${{ github.workspace }}/ath12k-shared
           LIUQIN_LINUX_ATH11K: ${{ github.workspace }}/linux-ath11k
-        run: ./unixnu build kernel -D ../device --os "$OS_PROFILE"
+        run: |
+          set -uo pipefail
+          FULL_LOG="$RUNNER_TEMP/build-kernel.log"
+          mkdir -p "$(dirname "$FULL_LOG")"
+          : > "$FULL_LOG"
+          set +e
+          ./unixnu build kernel -D ../device --os "$OS_PROFILE" 2>&1 | tee -a "$FULL_LOG"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "===== kernel step failed (exit $status); last 200 lines of $FULL_LOG =====" >&2
+            tail -n 200 "$FULL_LOG" >&2
+            exit "$status"
+          fi
 
       - name: Prelink mapping summary
         if: always() && steps.kernel.outcome != 'skipped'
@@ -403,6 +416,7 @@ jobs:
         with:
           name: liuqin-macos27-logs
           path: |
+            ${{ runner.temp }}/build-kernel.log
             ${{ runner.temp }}/status.json
             UniXNU/out/liuqin/*/*/logs/*.log
             UniXNU/out/liuqin/*/*/kernel/*.json

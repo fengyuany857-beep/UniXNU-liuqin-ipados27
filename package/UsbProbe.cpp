@@ -8,6 +8,7 @@
 #include <pexpert/pexpert.h>
 #include <kern/thread.h>
 extern kmod_info_t g_kernel_kmod_info;
+extern "C" kern_return_t thread_terminate(thread_t);
 extern "C" bool qcom_dwc3_bring_up(void);
 extern "C" void qcom_dwc3_publish(void);
 extern "C" void qcom_dwc3_diag(bool);
