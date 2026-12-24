@@ -180,22 +180,21 @@ workflows:
             -exec cp {} "$CM_BUILD_DIR/cm-artifacts/" \; 2>/dev/null || true
           ls -la "$CM_BUILD_DIR/cm-artifacts"
     post_build:
-      scripts:
-        - name: Collect full build logs (also on failure)
-          script: |
-            set +e
-            mkdir -p "$CM_BUILD_DIR/cm-artifacts/out-logs"
-            cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" 2>/dev/null || true
-            WORK_DIR="${WORK:-$HOME/cm-work}"
-            if [ -d "$WORK_DIR/UniXNU/out/liuqin" ]; then
-              find "$WORK_DIR/UniXNU/out/liuqin" \( -name '*.log' -o -name 'kernel.json' \) \
-                -exec cp {} "$CM_BUILD_DIR/cm-artifacts/out-logs/" \; 2>/dev/null || true
-            fi
-            if [ -f "$CM_BUILD_DIR/cm-artifacts/build-kernel.log" ]; then
-              echo "build-kernel.log: $(wc -l < "$CM_BUILD_DIR/cm-artifacts/build-kernel.log") lines"
-            fi
-            ls -la "$CM_BUILD_DIR/cm-artifacts" || true
-            true
+      - name: Collect full build logs (also on failure)
+        script: |
+          set +e
+          mkdir -p "$CM_BUILD_DIR/cm-artifacts/out-logs"
+          cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" 2>/dev/null || true
+          WORK_DIR="${WORK:-$HOME/cm-work}"
+          if [ -d "$WORK_DIR/UniXNU/out/liuqin" ]; then
+            find "$WORK_DIR/UniXNU/out/liuqin" \( -name '*.log' -o -name 'kernel.json' \) \
+              -exec cp {} "$CM_BUILD_DIR/cm-artifacts/out-logs/" \; 2>/dev/null || true
+          fi
+          if [ -f "$CM_BUILD_DIR/cm-artifacts/build-kernel.log" ]; then
+            echo "build-kernel.log: $(wc -l < "$CM_BUILD_DIR/cm-artifacts/build-kernel.log") lines"
+          fi
+          ls -la "$CM_BUILD_DIR/cm-artifacts" || true
+          true
     artifacts:
       - cm-artifacts/*
       - cm-artifacts/build-kernel.log
