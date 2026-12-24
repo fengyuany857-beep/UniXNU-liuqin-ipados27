@@ -364,7 +364,7 @@ unixnu = "../UniXNU"
 # [sheng] base macOS switches; [meng] liuqin additions kept from its iPadOS line
 # (gpu-dcvs trio, cpufreq-l3, battery, board-clock, ca-free-wakeup, armcpu-edge);
 # [infer] appsync/lite/disable-watchdogd are iPadOS-only in sheng and are NOT carried over.
-# touch-fw=1 stays the meng default (panel vendor undecided, pending user confirmation).
+# touch-fw=0: owner unit is CSOT panel (NT36532 PID=0x5973, confirmed 2026-12-25).
 "kernel_args" = [
   "debug=0x14e", "kt_fixed_zones=120", "-no_slto_panic", "use_contiguous_hint=0",
   "native-source-storage=1", "native-ufs-root=1",
@@ -374,7 +374,7 @@ unixnu = "../UniXNU"
   "offline-legacy-phase=4", "offline-key-events=1",
   "aks=1", "aks-sls=3",
   "offline-hid-input=1", "offline-hid-home=1",
-  "touch=4", "touch-hid=1", "touch-fw=1",
+  "touch=4", "touch-hid=1", "touch-fw=0",
   "buttons=1", "backlight=1", "cpufreq=4", "cpufreq-l3=1",
   "smp=1", "dpu-scanout=0",
   "gpu-power=9", "gpu-metal=1", "gpu-dcvs=1", "gpu-dcvs-min=5", "gpu-dcvs-boost-ms=1200",
