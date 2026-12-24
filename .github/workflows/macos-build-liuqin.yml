@@ -197,7 +197,7 @@ jobs:
             # (ipsw fw aea --key + /usr/bin/aea) before hdiutil can mount it.
             case "$os_image" in
               *.aea)
-                os_image=$(python3 -c "import sys; sys.path.insert(0,'scripts'); from pathlib import Path; from unixnu.ipsw import decrypt_aea; print(decrypt_aea(Path(sys.argv[1])))" "$os_image")
+                os_image=$(python3 -c "import sys; sys.path.insert(0,'scripts'); from pathlib import Path; from unixnu.ipsw import decrypt_aea; print(decrypt_aea(Path(sys.argv[1])))" "$os_image" | tail -1)
                 echo "Decrypted OS image: $os_image"
                 test -n "$os_image" && test -e "$os_image"
                 ;;
