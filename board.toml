@@ -359,6 +359,7 @@ unixnu = "../UniXNU"
 
 ["os_overrides"."macos-27.3-26C5035r"."payload"]
 # [sheng] timeout 1, 256 MiB boot image budget for the macOS kernel collection + Data seed + GPU addon.
+"title" = "macOS 27.3 (liuqin)"
 "timeout" = 1
 "size_mib" = 256
 # [sheng] base macOS switches; [meng] liuqin additions kept from its iPadOS line
@@ -447,6 +448,7 @@ unixnu = "../UniXNU"
   "payload.runtime.appsync",
   "payload.runtime.apple_auth_compat",
   "payload.runtime.launchd_job_environment",
+  "adt.product.string.model",
 ]
 
 ["os_overrides"."macos-27.3-26C5035r"."components"]
@@ -478,6 +480,12 @@ unixnu = "../UniXNU"
 # the liuqin boot partition.
 "template" = false
 "max_image_bytes" = 202375168
+
+["os_overrides"."macos-27.3-26C5035r"."bootimg"."image"]
+# [sheng] same as sheng board.toml ["bootimg"."image"]: the 256 MiB macOS payload
+# only fits the 192 MiB boot partition with UEFI chunk compression.
+"ramdisk_compression" = "uefi-chunks"
+"ramdisk_max_bytes" = 199229440
 
 # [infer] kernel.prelink.roots for macOS are taken from the core macos-27.3-26C5035r profile
 # (profiles/os/macos-27.3-26C5035r/profile.toml [kernel][prelink].roots, pinned
