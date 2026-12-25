@@ -492,6 +492,7 @@ findings = [
   "The device owner reported the Apple logo and progress bar followed by a black screen with a cursor at the bottom left in portrait orientation. No kernel or WindowServer trace accompanied the report.",
   "The pinned GOP backend marked the primary display powered but skipped its requested power state. The working 26C5035r liuqin reference sets both states to on and documents that swap_submit silently drops frames when the requested state is off. The macOS GOP builder now applies that state request.",
   "Liuqin exposes its native 1800x2880 GOP dimensions. The working reference implements landscape by rotating copied pixels into the portrait GOP buffer. Direct DPU scanout is disabled in both liuqin profiles based on the iPadOS DPU 8.1 results.",
+  "v5 hardware test 2026-12-26 (commit 6de0e62, Codemagic #12): with requested=0 (PR #8 reverted) plus offline-legacy-cpu-present=1, GPU coherence, fb-half=2, aks keybag and text_fixups, the panel froze on the loader green-bar handoff screen for 8+ minutes with no logo, desktop or cursor. Consistent with swap_submit dropping every swap while requested==0; v6 restores requested=1 now that swap retirement and GPU coherence are in place.",
 ]
 completion = [
   "S5 real-device boot of the macOS 27.3 kernel/full boot.img, with captured boot, network, GPU, display, and input evidence on Xiaomi Pad 6 Pro.",
