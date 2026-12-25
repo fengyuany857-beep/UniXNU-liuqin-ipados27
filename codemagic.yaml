@@ -681,3 +681,141 @@ workflows:
       - cm-artifacts/boot.img
       - cm-artifacts/build-kernel.log
       - cm-artifacts/out-logs/*
+  liuqin-macos-userdata:
+    name: liuqin macOS 27.3 userdata image
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: latest
+      vars:
+        DEFCONFIG: liuqin_macos_defconfig
+        OS_PROFILE: macos-27
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        HOMEBREW_NO_ENV_HINTS: "1"
+    scripts:
+      - name: Toolchain report and free disk
+        script: |
+          set -e
+          sw_vers
+          uname -m
+          python3 --version
+          df -h "$CM_BUILD_DIR" "$HOME"
+          AVAIL_KB=$(df -k "$CM_BUILD_DIR" | awk 'NR==2 {print $4}')
+          AVAIL_GIB=$((AVAIL_KB / 1024 / 1024))
+          echo "Free space: ${AVAIL_GIB} GiB"
+          test "$AVAIL_GIB" -ge 55 || { echo "Need at least 55 GiB free for the macOS userdata build" >&2; exit 1; }
+          test -x /usr/bin/aea && echo "/usr/bin/aea present"
+      - name: Stage workspace layout
+        script: |
+          set -e
+          WORK="$HOME/cm-work"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          cp -R "$CM_BUILD_DIR" "$WORK/device"
+          cp -R "$WORK/device/soc/sm8475" "$WORK/UniXNU-sm8475-common"
+          git clone --depth 1 https://github.com/UniXNU/UniXNU.git "$WORK/UniXNU"
+          cd "$WORK/UniXNU"
+          git fetch --depth 1 origin 8542980d02b4d2cc5c32ee3542de1760b2562aac
+          git checkout 8542980d02b4d2cc5c32ee3542de1760b2562aac
+          git submodule update --init --recursive --depth 1
+          shopt -s nullglob
+          for patch in ../device/patches/unixnu/*.patch; do
+            echo "Applying $(basename "$patch")"
+            git apply "$patch"
+          done
+          echo "WORK=$WORK" >> "$CM_ENV"
+          echo "UNIXNU_DEVICE=$WORK/device" >> "$CM_ENV"
+      - name: Install host tools
+        script: |
+          set -e
+          brew install blacktop/tap/ipsw
+          command -v ipsw
+          test -x /usr/bin/aea
+      - name: Resolve configuration and fetch sources
+        script: |
+          set -eo pipefail
+          cd "$WORK/UniXNU"
+          ./unixnu defconfig "$DEFCONFIG" -D ../device --os "$OS_PROFILE"
+          ./unixnu fetch -D ../device --os "$OS_PROFILE"
+          ./unixnu status --json -D ../device --os "$OS_PROFILE" | tee "$HOME/status.json"
+      - name: Build macOS userdata image and validate sizes
+        script: |
+          set -eo pipefail
+          cd "$WORK/UniXNU"
+          ./unixnu userdata -D ../device --os "$OS_PROFILE"
+          df -h "$HOME"
+          REPORT=$(find out/liuqin -path '*/userdata/userdata-root.json' | head -1)
+          IMAGE=$(find out/liuqin -path '*/userdata/userdata-root.img' | head -1)
+          test -n "$REPORT" && test -f "$REPORT"
+          test -n "$IMAGE" && test -f "$IMAGE"
+          cat "$REPORT"
+          python3 - "$REPORT" "$IMAGE" "../device" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          report_path, image_path, device = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+          report = json.loads(report_path.read_text())
+          image_bytes = image_path.stat().st_size
+          profile = report_path.resolve().parts[-4]
+          mib = 1 << 20
+          cursor = mib
+          assert report.get("objects") in ([], None), "this workflow builds a windows-only image"
+          assert report["image_bytes"] == image_bytes, (report["image_bytes"], image_bytes)
+          for window in report["windows"]:
+              name = window["name"]
+              policy = device / "scripts" / "policies" / profile / name / "verification.json"
+              assert policy.is_file(), f"missing root policy record: {policy}"
+              record = json.loads(policy.read_text())
+              assert window["size"] == record["image_bytes"], (name, window["size"], record["image_bytes"])
+              assert window["sha256"] == record["image_sha256"], (name, window["sha256"], record["image_sha256"])
+              assert window["offset"] == cursor, (name, window["offset"], cursor)
+              cursor += (window["size"] + mib - 1) // mib * mib
+          assert report["image_bytes"] == cursor, (report["image_bytes"], cursor)
+          assert report["image_bytes"] <= report["userdata_bytes"], (report["image_bytes"], report["userdata_bytes"])
+          print(f"profile={profile} windows={len(report['windows'])} image_bytes={report['image_bytes']} "
+                f"({report['image_bytes'] / (1 << 30):.4f} GiB) capacity={report['userdata_bytes']} "
+                f"image_sha256={report['image_sha256']}")
+          PY
+      - name: Clean Apple inputs before splitting
+        script: |
+          set -e
+          rm -rf "$WORK/UniXNU/out/ipsw" "$WORK/UniXNU/out/feeds"
+          df -h "$HOME"
+      - name: Split and package chunks
+        script: |
+          set -eo pipefail
+          cd "$WORK/UniXNU"
+          IMAGE=$(find out/liuqin -path '*/userdata/userdata-root.img' | head -1)
+          REPORT=$(dirname "$IMAGE")/userdata-root.json
+          DIR=$(dirname "$IMAGE")
+          OUT="$CM_BUILD_DIR/cm-artifacts/userdata"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          split -b 1900m -d -a 2 "$IMAGE" "$DIR/chunk-"
+          rm -f "$IMAGE"
+          (cd "$DIR" && shopt -s nullglob && shasum -a 256 chunk-* > SHA256SUMS.txt)
+          cp "$REPORT" "$OUT/userdata-root.json"
+          cp "$DIR/SHA256SUMS.txt" "$OUT/SHA256SUMS.txt"
+          # Codemagic exposes *.zip patterns as separate artifacts; store each
+          # chunk as a real uncompressed zip instead of one giant artifacts.zip.
+          python3 - "$DIR" "$OUT" <<'PY'
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          source, target = Path(sys.argv[1]), Path(sys.argv[2])
+          for chunk in sorted(source.glob("chunk-*")):
+              output = target / (chunk.name + ".zip")
+              with zipfile.ZipFile(output, "w", zipfile.ZIP_STORED, allowZip64=True) as archive:
+                  archive.write(chunk, chunk.name)
+              chunk.unlink()
+              print(f"{output.name}: {output.stat().st_size} bytes")
+          PY
+          ls -lh "$OUT"
+          cat "$OUT/SHA256SUMS.txt"
+    artifacts:
+      - cm-artifacts/userdata/*.zip
+      - cm-artifacts/userdata/userdata-root.json
+      - cm-artifacts/userdata/SHA256SUMS.txt
