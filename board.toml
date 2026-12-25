@@ -404,7 +404,7 @@ unixnu = "../UniXNU"
   # the late probes (sheng precedent); awdl=0 (absent) keeps awdl0 off.
   "ethernet=1",
   "bluetooth=1",
-  "board-clock=3", "vsync=120", "vsync-fixed=1",
+  "board-clock=3", "timebase-hz=24000000", "vsync=120", "vsync-fixed=1",
   "ca-triple-buffer=1", "ca-free-wakeup=1",
   "armcpu-self-ipi=1", "armcpu-edge=1",
   "data-persist=2",
