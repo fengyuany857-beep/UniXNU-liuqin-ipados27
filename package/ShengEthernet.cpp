@@ -49,7 +49,12 @@ extern kmod_info_t g_kernel_kmod_info;
 extern "C" void sheng_ethernet_static_init(void) __asm__("__GLOBAL__sub_I_ShengEthernet.cpp");
 // Result of the probe: 0 not run, 1 started, negative: the step that failed.
 extern "C" volatile int sheng_ethernet_state = 0;
-extern "C" void sheng_wifi_awdl_radio_power(int on) __attribute__((weak_import));
+
+// The arm64e kernel link needs a definition even when Wi-Fi omits AWDL power control.
+extern "C" __attribute__((weak, visibility("hidden"))) void sheng_wifi_awdl_radio_power(int on) {
+    (void)on;
+}
+
 // The WiFi module's transmit function (consumes the frame; WifiNet.cpp), its Apple80211 request handler (an errno) and its link
 // state, once it attached.
 static int (*volatile gWifiOutput)(mbuf_t);
@@ -578,14 +583,14 @@ public:
     }
     IOReturn enable(IONetworkInterface *) override {
         enabled = true;
-        if (isAwdl && &sheng_wifi_awdl_radio_power) sheng_wifi_awdl_radio_power(1);
+        if (isAwdl) sheng_wifi_awdl_radio_power(1);
         link(isAwdl ? (gAwdlOutput && gAwdlLink) : (!gWifiOutput || gWifiLink));
         return kIOReturnSuccess;
     }
     IOReturn disable(IONetworkInterface *) override {
         enabled = false;
         setLinkStatus(kIONetworkLinkValid, nullptr);
-        if (isAwdl && &sheng_wifi_awdl_radio_power) sheng_wifi_awdl_radio_power(0);
+        if (isAwdl) sheng_wifi_awdl_radio_power(0);
         return kIOReturnSuccess;
     }
 #endif
