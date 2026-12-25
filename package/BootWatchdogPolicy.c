@@ -60,7 +60,9 @@ char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 disable-job
     " timebase-user=1 cs-lazy=1 keyboard-lone=1 armcpu-edge=1 boot-payload-release=1 thermal=1 thermal-ms=100 thermal-level=1 board-clock=7 gpu-pool=0"
     /* v9 (2026-12-26): gpu-bundle-system=1 removed; v8 booted to userland but Metal
        device never published (pub=0, flips=0), progress bar stuck half. */
-    " gpu-owned-coherent=1 disable-watchdogd=1 offline-legacy-cpu-present=1"
+    /* v10 (2026-12-26): offline-legacy-cpu-present removed; v9 session up, Metal
+       published, swaps ok=25 but DPU flips=0: legacy presenter eats commits. */
+    " gpu-owned-coherent=1 disable-watchdogd=1"
     /* v8 (2026-12-26): acm_fastsim=1 and kernel_stack_pages=2 removed while bisecting
        the silent early hang after Data disk start (v6/v7 SHLOG rounds=1). */
     " exec-env=iconservicesagent:CI_ENABLE_MPS=0"
