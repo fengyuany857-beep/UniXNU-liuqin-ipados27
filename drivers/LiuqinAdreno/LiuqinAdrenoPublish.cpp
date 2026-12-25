@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Publishes SM8475 Adreno 730 to UniXNU's NativeAdrenoGpu IOKit service and
- * stages AGXAccelerator (IOAcceleratorES subclass) for iPadOS 27 Metal/Turnip. */
+ * stages AGXAccelerator (IOAcceleratorES on iPadOS 27, IOAccelerator on macOS)
+ * for Metal/Turnip. */
 #include "PongAdrenoCp.h"
 #include <IOKit/IOLib.h>
 #include <IOKit/IOPlatformExpert.h>
@@ -38,18 +39,28 @@ PongCpBackend *gBackend = nullptr;
 void publishMetalAccelerator()
 {
     native_liuqin_gpu_stats[5] = 1;
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+    // macOS: Metal finds accelerators by IOServiceMatching("IOAccelerator"); the base class is
+    // IOGraphicsFamily's IOAccelerator (same 136-byte ABI as iPadOS's IOAcceleratorES).
+    const kern_return_t kext = OSKextLoadKextWithIdentifier("com.apple.iokit.IOGraphicsFamily");
+#else
     const kern_return_t kext = OSKextLoadKextWithIdentifier("com.apple.iokit.IOGPUFamily");
+#endif
     if (kext) {
         native_liuqin_gpu_stats[6] = uint32_t(kext);
-        IOLog("LIUQIN METAL: IOGPUFamily load failed 0x%x\n", unsigned(kext));
+        IOLog("LIUQIN METAL: accelerator kext load failed 0x%x\n", unsigned(kext));
         return;
     }
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+    const OSSymbol *name = OSSymbol::withCString("IOAccelerator");
+#else
     const OSSymbol *name = OSSymbol::withCString("IOAcceleratorES");
+#endif
     const OSMetaClass *parent = name ? OSMetaClass::getMetaClassWithName(name) : nullptr;
     OSSafeReleaseNULL(name);
     if (!parent || parent->getClassSize() != 136) {
         native_liuqin_gpu_stats[6] = uint32_t(kIOReturnNotFound);
-        IOLog("LIUQIN METAL: IOAcceleratorES metaclass invalid\n");
+        IOLog("LIUQIN METAL: accelerator metaclass invalid\n");
         return;
     }
     native_liuqin_gpu_stats[5] = 2;

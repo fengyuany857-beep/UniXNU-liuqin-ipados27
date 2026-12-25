@@ -181,7 +181,7 @@ skip_setup_tool = "scripts/seed-data-skip-setup.py"
 # LOGCHAN: render kernel panics on the panel even when the persistent UFS log
 # channel is refused (native_ufs_log_open returns "no root layout" when
 # gStoreGeometry.valid == false).
-panic_screen = true
+panic_screen = false
 kernel_args = [
   "kt_fixed_zones=120",
   "-no_slto_panic",
@@ -383,7 +383,7 @@ unixnu = "../UniXNU"
 # touch-fw=0: owner unit is CSOT panel (NT36532 PID=0x5973, confirmed 2026-12-25).
 "kernel_args" = [
   "debug=0x14e", "kt_fixed_zones=120", "-no_slto_panic", "use_contiguous_hint=0",
-  "native-source-storage=1", "native-ufs-root=1",
+  "native-source-storage=1", "native-ufs-root=1", "apfs-boot-shim=1",
   "offline-mobile-graphics-load=1", "offline-mobile-graphics-client=1",
   "offline-legacy-register=1", "offline-legacy-gop=1", "offline-legacy-unit-scale=2",
   "offline-legacy-pm=1", "offline-legacy-validate=1", "offline-legacy-transfer=1",
