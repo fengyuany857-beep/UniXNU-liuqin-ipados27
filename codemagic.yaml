@@ -193,3 +193,485 @@ workflows:
       - cm-artifacts/*
       - cm-artifacts/build-kernel.log
       - cm-artifacts/out-logs/*
+
+  # Codemagic full build for liuqin macOS 27.3 (mirrors GitHub Actions steps=full).
+  # Requires environment variables UNIXNU_LAB_PASSWORD and optionally
+  # UNIXNU_UNIQUE_CHIP_ID in the "unixnu" Codemagic variable group. No secrets here.
+  liuqin-macos-full:
+    name: liuqin macOS 27.3 full
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      groups:
+        - unixnu
+      xcode: latest
+      vars:
+        DEFCONFIG: liuqin_macos_defconfig
+        OS_PROFILE: macos-27
+        OS_BUILD: 26C5035r
+        DATA_SEED: build/liuqin-macos-data.dbr
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        HOMEBREW_NO_ENV_HINTS: "1"
+    cache:
+      cache_paths:
+        - $HOME/cm-cache
+    scripts:
+      - name: Select newest Xcode 26 SDK
+        script: |
+          set -e
+          trap 'mkdir -p "$CM_BUILD_DIR/cm-artifacts"; cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" 2>/dev/null || true' EXIT
+          XCODE_DIR=$(ls -d /Applications/Xcode_26*.app/Contents/Developer /Applications/Xcode.app/Contents/Developer 2>/dev/null | sort -V | tail -1)
+          if [ -n "$XCODE_DIR" ]; then
+            echo "DEVELOPER_DIR=$XCODE_DIR" >> "$CM_ENV"
+            export DEVELOPER_DIR="$XCODE_DIR"
+            echo "Using DEVELOPER_DIR=$XCODE_DIR"
+          else
+            echo "Using Codemagic DEVELOPER_DIR=${DEVELOPER_DIR:-$(xcode-select -p)}"
+          fi
+      - name: Stage workspace layout
+        script: |
+          set -e
+          WORK="$HOME/cm-work"
+          rm -rf "$WORK"
+          mkdir -p "$WORK"
+          cat > "$WORK/collect-artifacts.sh" <<'SH'
+          #!/usr/bin/env bash
+          # Codemagic has no separate finalization hook; EXIT traps call this helper so official
+          # artifacts still contain logs, diagnostics and boot.img on failed builds.
+          set +e
+          ART="$CM_BUILD_DIR/cm-artifacts"
+          mkdir -p "$ART/out-logs"
+          if [ -f "$HOME/status.json" ]; then cp "$HOME/status.json" "$ART/status.json"; fi
+          if [ -f "$WORK/UniXNU/build/liuqin-macos-data.dbr.json" ]; then
+            cp "$WORK/UniXNU/build/liuqin-macos-data.dbr.json" "$ART/liuqin-macos-data.dbr.json"
+          fi
+          if [ -f "$WORK/device/build/liuqin/liuqin.dtb" ]; then
+            cp "$WORK/device/build/liuqin/liuqin.dtb" "$ART/liuqin.dtb"
+          fi
+          if [ -d "$WORK/UniXNU/out/liuqin" ]; then
+            find "$WORK/UniXNU/out/liuqin" \( -name '*.log' -o -name 'kernel.json' -o -name 'payload.json' \) \
+              -exec cp {} "$ART/out-logs/" \; 2>/dev/null || true
+            BOOTIMG=$(find "$WORK/UniXNU/out/liuqin" -path '*/boot/boot.img' 2>/dev/null | head -1)
+            if [ -n "$BOOTIMG" ] && [ -f "$BOOTIMG" ]; then cp "$BOOTIMG" "$ART/boot.img"; fi
+            PAYLOAD=$(find "$WORK/UniXNU/out/liuqin" -path '*/payload/payload.json' 2>/dev/null | head -1)
+            if [ -n "$PAYLOAD" ] && [ -f "$PAYLOAD" ]; then cp "$PAYLOAD" "$ART/payload.json"; fi
+            KERNEL=$(find "$WORK/UniXNU/out/liuqin" -path '*/kernel/kernel.json' 2>/dev/null | head -1)
+            if [ -n "$KERNEL" ] && [ -f "$KERNEL" ]; then cp "$KERNEL" "$ART/kernel.json"; fi
+          fi
+          ls -la "$ART" "$ART/out-logs" 2>/dev/null || true
+          exit 0
+          SH
+          cat > "$WORK/print-failure-logs.sh" <<'SH'
+          #!/usr/bin/env bash
+          set +e
+          if [ -d "$WORK/UniXNU/out/liuqin" ]; then
+            while IFS= read -r f; do
+              [ -n "$f" ] || continue
+              if grep -qE "Undefined symbols|error:|failed|regression" "$f" 2>/dev/null; then
+                echo "=== $f (tail) ==="
+                tail -n 35 "$f"
+              fi
+            done < <(find "$WORK/UniXNU/out/liuqin" \( -name '*.log' -o -name 'lto-build.log' \) -print 2>/dev/null | sort)
+          fi
+          exit 0
+          SH
+          chmod +x "$WORK/collect-artifacts.sh" "$WORK/print-failure-logs.sh"
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cp -R "$CM_BUILD_DIR" "$WORK/device"
+          cp -R "$WORK/device/soc/sm8475" "$WORK/UniXNU-sm8475-common"
+          git clone --depth 1 https://github.com/UniXNU/UniXNU.git "$WORK/UniXNU"
+          cd "$WORK/UniXNU"
+          git fetch --depth 1 origin 8542980d02b4d2cc5c32ee3542de1760b2562aac
+          git checkout 8542980d02b4d2cc5c32ee3542de1760b2562aac
+          git submodule update --init --recursive --depth 1
+          shopt -s nullglob
+          for patch in ../device/patches/unixnu/*.patch; do
+            echo "Applying $(basename "$patch")"
+            git apply "$patch"
+          done
+          echo "WORK=$WORK" >> "$CM_ENV"
+          echo "UNIXNU_DEVICE=$WORK/device" >> "$CM_ENV"
+          echo "UNIXNU_UEFI=$WORK/uefi-sheng" >> "$CM_ENV"
+      - name: Fetch uefi-sheng firmware tree
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK"
+          rm -rf uefi-sheng
+          git clone --depth 1 https://github.com/UniXNU/uefi-sheng.git uefi-sheng
+          cd uefi-sheng
+          git fetch --depth 1 origin b303410c8e401fc9419ae65a024356ed09a438ef
+          git checkout b303410c8e401fc9419ae65a024356ed09a438ef
+      - name: Initialize uefi-sheng submodules (excluding Binaries)
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK/uefi-sheng"
+          SUBMODULES="Common/Mu Common/Mu_OEM_Sample Mu_Basecore Silicium-ACPI Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"
+          if [ -n "${GITHUB_TOKEN:-}" ]; then
+            auth=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\r\n')
+            GITHUB_AUTH_HEADER="AUTHORIZATION: basic $auth" \
+              git --config-env=http.https://github.com/.extraheader=GITHUB_AUTH_HEADER \
+              submodule update --init --depth 1 -- $SUBMODULES
+          else
+            git submodule update --init --depth 1 -- $SUBMODULES
+          fi
+      - name: Ensure Python 3.11+ (setup-python 3.13 equivalent)
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          PY_FOUND=""
+          if command -v python3.13 >/dev/null 2>&1; then
+            PY_FOUND=$(command -v python3.13)
+          elif command -v python3 >/dev/null 2>&1; then
+            PY_FOUND=$(command -v python3)
+          fi
+          if [ -z "$PY_FOUND" ] || ! "$PY_FOUND" -c 'import sys, tomllib; raise SystemExit(sys.version_info < (3, 11))' 2>/dev/null; then
+            brew install python@3.13
+            PY_FOUND="$(brew --prefix python@3.13)/bin/python3.13"
+          fi
+          mkdir -p "$WORK/pybin"
+          cat > "$WORK/pybin/python3" <<EOF
+          #!/bin/sh
+          exec "$PY_FOUND" "\$@"
+          EOF
+          chmod +x "$WORK/pybin/python3"
+          echo "PATH=$WORK/pybin:$PATH" >> "$CM_ENV"
+          export PATH="$WORK/pybin:$PATH"
+          python3 --version
+      - name: Install liuqinPkg firmware overlay
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK"
+          UNIXNU_UEFI="$WORK/uefi-sheng" UNIXNU_DEVICE="$WORK/device" \
+            python3 device/scripts/prepare-uefi-overlay.py
+      - name: Install host tools
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          brew install llvm lld mtools dtc nasm glslang bison shaderc spirv-tools blacktop/tap/ipsw unifdef ninja
+          TOOL_PATH=""
+          for t in llvm lld bison unifdef; do
+            TOOL_PATH="$(brew --prefix "$t")/bin:$TOOL_PATH"
+          done
+          echo "PATH=${TOOL_PATH}${PATH}" >> "$CM_ENV"
+          python3 --version
+      - name: Prepare macOS runtime cache key
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK/device"
+          HASH=$(shasum -a 256 patches/metal2vulkan*.patch patches/unixnu/0004-*.patch | shasum -a 256 | awk '{print $1}')
+          RUNTIME_CACHE_KEY="liuqin-macos27-runtime-v1-26C5035r-$HASH"
+          RUNTIME_CACHE_DIR="$HOME/cm-cache/$RUNTIME_CACHE_KEY"
+          echo "RUNTIME_CACHE_KEY=$RUNTIME_CACHE_KEY" >> "$CM_ENV"
+          echo "RUNTIME_CACHE_DIR=$RUNTIME_CACHE_DIR" >> "$CM_ENV"
+          if [ -f "$RUNTIME_CACHE_DIR/gpuaddon.bin" ] && [ -f "$RUNTIME_CACHE_DIR/owner-trust.bundle" ]; then
+            echo "Runtime cache HIT: $RUNTIME_CACHE_DIR"
+          else
+            echo "Runtime cache MISS: $RUNTIME_CACHE_DIR"
+          fi
+      - name: Install Rust 1.98.0 + rust-src (for AdrenoMetal bridge)
+        script: |
+          set -eo pipefail
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          CACHE_DIR="${RUNTIME_CACHE_DIR:-$HOME/cm-cache/liuqin-macos27-runtime-cache}"
+          if [ -f "$CACHE_DIR/gpuaddon.bin" ] && [ -f "$CACHE_DIR/owner-trust.bundle" ]; then
+            echo "Runtime cache HIT: skipping Rust 1.98.0 + rust-src install"
+          else
+            if ! command -v rustup >/dev/null; then
+              curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            fi
+            export PATH="$HOME/.cargo/bin:$PATH"
+            echo "PATH=$PATH" >> "$CM_ENV"
+            rustup toolchain install 1.98.0 --profile minimal --component rust-src
+            rustup run 1.98.0 rustc --version
+          fi
+      - name: Report toolchain
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version || true
+          python3 --version
+          df -h "$CM_BUILD_DIR"
+      - name: Resolve configuration and fetch sources (macOS 27)
+        script: |
+          set -eo pipefail
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK/UniXNU"
+          ./unixnu defconfig "$DEFCONFIG" -D ../device --os "$OS_PROFILE"
+          ./unixnu fetch --os "$OS_PROFILE"
+          ./unixnu status --json -D ../device --os "$OS_PROFILE" | tee "$HOME/status.json"
+      - name: Prepare macOS Data seed (make-macos-data-seed)
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK/UniXNU"
+          mkdir -p "$HOME/cm-cache"
+          # Codemagic cache restore equivalent: reuse the cached seed so the Data UUID stays stable.
+          if [ -f "$HOME/cm-cache/liuqin-macos-data.dbr" ]; then
+            mkdir -p build
+            cp "$HOME/cm-cache/liuqin-macos-data.dbr" "$DATA_SEED"
+            cp "$HOME/cm-cache/liuqin-macos-data.dbr.json" "$DATA_SEED.json" || true
+          fi
+          if [ ! -f "$DATA_SEED" ]; then
+            os_image=$(./unixnu ipsw fetch OS --os "$OS_PROFILE" | tail -1)
+            echo "OS image: $os_image"
+            test -n "$os_image" && test -e "$os_image"
+            case "$os_image" in
+              *.aea)
+                os_image=$(python3 -c "import sys; sys.path.insert(0,'scripts'); from pathlib import Path; from unixnu.ipsw import decrypt_aea; print(decrypt_aea(Path(sys.argv[1])))" "$os_image" | tail -1)
+                echo "Decrypted OS image: $os_image"
+                test -n "$os_image" && test -e "$os_image"
+                ;;
+            esac
+            mkdir -p "$(dirname "$DATA_SEED")"
+            sudo python3 scripts/make-macos-data-seed.py \
+              "$os_image" "$DATA_SEED" \
+              --gib 210 --skip-setup --user-stdin --auto-login \
+              <<< '{"name": "unixnu", "password": "'"${UNIXNU_LAB_PASSWORD:?Set UNIXNU_LAB_PASSWORD in Codemagic UI}"'"}'
+            sudo chown "$(id -u)" "$DATA_SEED"
+          fi
+          if [ ! -f "${DATA_SEED}.json" ]; then
+            python3 - <<'PY'
+          import importlib.util, json, uuid
+          from pathlib import Path
+          spec = importlib.util.spec_from_file_location('pr', 'drivers/DarwinBoot/Test/packed_ramdisk.py')
+          m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+          seed = Path('build/liuqin-macos-data.dbr')
+          identities = set()
+          for _, data in m.regions(seed.read_bytes())[1]:
+              for at in range(0, len(data), 4096):
+                  if data[at:at+4096][32:36] == b'APSB':
+                      identities.add(str(uuid.UUID(bytes=bytes(data[at+240:at+256]))).upper())
+          assert len(identities) == 1, identities
+          Path('build/liuqin-macos-data.dbr.json').write_text(json.dumps(
+              dict(data_ramdisk=str(seed), uuid=identities.pop(), bytes=seed.stat().st_size), indent=2) + '\n')
+          PY
+          fi
+          test -f "${DATA_SEED}.json"
+          # Codemagic cache save equivalent: persist seed + UUID sidecar for later builds.
+          cp "$DATA_SEED" "$HOME/cm-cache/liuqin-macos-data.dbr"
+          cp "$DATA_SEED.json" "$HOME/cm-cache/liuqin-macos-data.dbr.json"
+      - name: Bind Data volume UUID to kernel defconfig
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK/UniXNU"
+          python3 - <<'PY'
+          import json, re
+          from pathlib import Path
+          seed = json.loads(Path('build/liuqin-macos-data.dbr.json').read_text())
+          config = Path('../device/configs/liuqin_macos_defconfig')
+          text = config.read_text()
+          if 'CONFIG_XNU_OWNER_DATA_MOUNT=y' not in text:
+              text += 'CONFIG_XNU_OWNER_DATA_MOUNT=y\n'
+          value = f'CONFIG_XNU_OWNER_DATA_VOLUME_UUID="{seed["uuid"]}"'
+          if re.search(r'^CONFIG_XNU_OWNER_DATA_VOLUME_UUID=', text, re.M):
+              text = re.sub(r'^CONFIG_XNU_OWNER_DATA_VOLUME_UUID=.*$', value, text, flags=re.M)
+          else:
+              text += value + '\n'
+          config.write_text(text)
+          print('Bound Data UUID', seed['uuid'], 'seed bytes', seed['bytes'])
+          PY
+          ./unixnu defconfig "$DEFCONFIG" -D ../device --os "$OS_PROFILE"
+      - name: Build liuqin.dtb
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK/device"
+          python3 scripts/build-liuqin-dtb.py
+      - name: Fetch ath11k shared ABI & Linux sources (macOS build)
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK"
+          git clone --depth 1 https://github.com/UniXNU/Ath12kWifi.git ath12k-shared
+          git clone --depth 1 --branch v7.0.14 --filter=blob:none --sparse https://github.com/gregkh/linux.git linux-ath11k
+          git -C linux-ath11k sparse-checkout set \
+            drivers/net/wireless/ath \
+            drivers/bus/mhi \
+            drivers/soc/qcom \
+            include/linux \
+            include/net \
+            include/uapi/linux \
+            include/kunit \
+            include/crypto \
+            lib
+      - name: Build arm64e macOS 27.3 kernel & MH_FILESET prelink
+        script: |
+          set -euo pipefail
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK/UniXNU"
+          mkdir -p "$CM_BUILD_DIR/cm-artifacts/out-logs"
+          LOG="$CM_BUILD_DIR/cm-artifacts/build-kernel.log"
+          : > "$LOG"
+          emit_mapping_summary() {
+            set +e
+            local prelink report
+            prelink=$(find out/liuqin -name prelink.log 2>/dev/null | head -1)
+            if [ -n "$prelink" ]; then
+              echo "== $prelink"
+              tail -n 20 "$prelink"
+            fi
+            report=$(find out/liuqin -path '*/kernel/kernel.json' 2>/dev/null | head -1)
+            if [ -n "$report" ]; then
+              python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); s,m=d.get("stubbed",{}),d.get("missing",{}); print("mapping_complete:", d.get("mapping_complete"), "allow_missing:", d.get("allow_missing")); print("stubbed targets:", sum(len(v) for v in s.values()), "missing targets:", sum(len(v) for v in m.values()))' "$report"
+            fi
+          }
+          collect_logs() {
+            set +e
+            cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/status.json" 2>/dev/null || true
+            if [ -d "$WORK/UniXNU/out/liuqin" ]; then
+              find "$WORK/UniXNU/out/liuqin" \( -name '*.log' -o -name 'kernel.json' \) \
+                -exec cp {} "$CM_BUILD_DIR/cm-artifacts/out-logs/" \; 2>/dev/null || true
+            fi
+            echo "build-kernel.log: $(wc -l < "$LOG" 2>/dev/null || echo 0) lines"
+            ls -la "$CM_BUILD_DIR/cm-artifacts" "$CM_BUILD_DIR/cm-artifacts/out-logs" || true
+          }
+          set +e
+          LIUQIN_ATH12K_SHARED="$WORK/ath12k-shared" \
+          LIUQIN_LINUX_ATH11K="$WORK/linux-ath11k" \
+            ./unixnu build kernel -D ../device --os "$OS_PROFILE" 2>&1 | tee -a "$LOG"
+          status=${PIPESTATUS[0]}
+          set -e
+          # Write artifacts before exiting: Codemagic gathers artifacts after
+          # scripts finish and still publishes them for failed builds.
+          collect_logs
+          if [ "$status" -ne 0 ]; then
+            echo "===== Build kernel and prelink failed (exit $status); last 200 lines of $LOG =====" >&2
+            tail -n 200 "$LOG" >&2
+            emit_mapping_summary >&2
+            exit "$status"
+          fi
+      - name: Prelink mapping summary
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK/UniXNU"
+          LOG=$(find out/liuqin -name prelink.log | head -1)
+          if [ -n "$LOG" ]; then
+            echo "== $LOG"
+            tail -n 20 "$LOG"
+          fi
+          REPORT=$(find out/liuqin -path '*/kernel/kernel.json' | head -1)
+          if [ -n "$REPORT" ]; then
+            python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); s,m=d.get("stubbed",{}),d.get("missing",{}); print("mapping_complete:", d.get("mapping_complete"), "allow_missing:", d.get("allow_missing")); print("stubbed targets:", sum(len(v) for v in s.values()), "missing targets:", sum(len(v) for v in m.values()))' "$REPORT"
+          fi
+      - name: Build UniXNU EFI package
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK/UniXNU"
+          ./unixnu build package -D ../device --os "$OS_PROFILE"
+      - name: Build liuqinPkg UEFI firmware (SILICIUM_UEFI.fd)
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK/UniXNU"
+          ./unixnu build firmware -D ../device --os "$OS_PROFILE" --uefi ../uefi-sheng
+      - name: Build NativeMetal GPU addon runtime & payload.img
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK/UniXNU"
+          CACHE_DIR="${RUNTIME_CACHE_DIR:-$HOME/cm-cache/liuqin-macos27-runtime-cache}"
+          EXTRA_ARGS=()
+          if [ -f "$CACHE_DIR/gpuaddon.bin" ] && [ -f "$CACHE_DIR/owner-trust.bundle" ]; then
+            echo "CACHE HIT: reusing prebuilt NativeMetal gpuaddon.bin & owner-trust.bundle"
+            EXTRA_ARGS+=(--gpu-addon "$CACHE_DIR/gpuaddon.bin" --owner-trust-cache "$CACHE_DIR/owner-trust.bundle")
+          fi
+          ./unixnu build payload -D ../device --os "$OS_PROFILE" --uefi ../uefi-sheng \
+            --unique-chip-id "${UNIXNU_UNIQUE_CHIP_ID:-0x84750A0B0C0D0001}" \
+            --data-ramdisk "$DATA_SEED" \
+            "${EXTRA_ARGS[@]}"
+      - name: Save NativeMetal runtime cache
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK/UniXNU"
+          CACHE_DIR="${RUNTIME_CACHE_DIR:-$HOME/cm-cache/liuqin-macos27-runtime-cache}"
+          if [ -f "$CACHE_DIR/gpuaddon.bin" ] && [ -f "$CACHE_DIR/owner-trust.bundle" ]; then
+            echo "Runtime cache already present: $CACHE_DIR"
+          else
+            RT_DIR="out/liuqin/macos-27.3-26C5035r/liuqin_macos/runtime"
+            mkdir -p "$CACHE_DIR"
+            cp "$RT_DIR/gpuaddon.bin" "$CACHE_DIR/gpuaddon.bin"
+            for b in owner-trust bluetooth-owner-trust wifi-owner-trust; do
+              if [ -f "$RT_DIR/$b.bundle" ]; then
+                cp "$RT_DIR/$b.bundle" "$CACHE_DIR/owner-trust.bundle"
+                break
+              fi
+            done
+            test -f "$CACHE_DIR/owner-trust.bundle"
+            ls -lh "$CACHE_DIR"
+          fi
+      - name: Build boot.img
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          cd "$WORK/UniXNU"
+          ./unixnu bootimg -D ../device --os "$OS_PROFILE" --uefi ../uefi-sheng \
+            --dtb ../device/build/liuqin/liuqin.dtb
+          BOOTIMG=$(find out/liuqin -path '*/boot/boot.img' | head -1)
+          test -n "$BOOTIMG"
+          test -f "$BOOTIMG"
+          ls -lh "$BOOTIMG"
+          shasum -a 256 "$BOOTIMG"
+          # Size assertion: use the board.toml macOS override max_image_bytes, as GitHub does,
+          # and also print the comparison against the 192 MiB boot-partition reference.
+          MAX=$(python3 -c "import sys,tomllib; print(tomllib.load(open(sys.argv[1],'rb'))['os_overrides']['macos-27.3-26C5035r']['bootimg']['max_image_bytes'])" "$WORK/device/board.toml")
+          SIZE=$(stat -f%z "$BOOTIMG")
+          MAX_192=$((192 * 1024 * 1024))
+          SIZE_MIB=$(awk -v s="$SIZE" 'BEGIN { printf "%.2f", s / 1048576 }')
+          MAX_MIB=$(awk -v m="$MAX" 'BEGIN { printf "%.2f", m / 1048576 }')
+          echo "boot.img size: $SIZE bytes (${SIZE_MIB} MiB); 192 MiB cap: $MAX_192 bytes; board.toml max_image_bytes: $MAX (${MAX_MIB} MiB)"
+          if [ "$SIZE" -le "$MAX_192" ]; then
+            echo "boot.img vs 192 MiB: within limit by $((MAX_192 - SIZE)) bytes"
+          else
+            echo "boot.img vs 192 MiB: exceeds limit by $((SIZE - MAX_192)) bytes"
+          fi
+          if [ "$SIZE" -gt "$MAX" ]; then
+            echo "ERROR: boot.img $SIZE exceeds macOS budget $MAX (< 192 MiB)" >&2
+            exit 1
+          fi
+          mkdir -p "$CM_BUILD_DIR/cm-artifacts"
+          cp "$BOOTIMG" "$CM_BUILD_DIR/cm-artifacts/boot.img"
+      - name: Collect artifacts and summary
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          bash "$WORK/collect-artifacts.sh"
+          BOOTIMG="$CM_BUILD_DIR/cm-artifacts/boot.img"
+          test -f "$BOOTIMG"
+          SIZE=$(stat -f%z "$BOOTIMG")
+          SHA=$(shasum -a 256 "$BOOTIMG" | awk '{print $1}')
+          MAX=$(python3 -c "import sys,tomllib; print(tomllib.load(open(sys.argv[1],'rb'))['os_overrides']['macos-27.3-26C5035r']['bootimg']['max_image_bytes'])" "$WORK/device/board.toml")
+          MAX_192=$((192 * 1024 * 1024))
+          SIZE_MIB=$(awk -v s="$SIZE" 'BEGIN { printf "%.2f", s / 1048576 }')
+          {
+            echo "## Xiaomi Pad 6 Pro (liuqin, SM8475) — macOS 27.3 (26C5035r, arm64e)"
+            echo
+            echo "- resolve/fetch, Data seed, dtb, kernel+prelink, package, firmware, payload, boot.img: completed"
+            echo "- boot.img: $SIZE bytes (${SIZE_MIB} MiB), sha256 $SHA"
+            echo "- boot.img vs board.toml max_image_bytes: $SIZE / $MAX bytes ($((MAX - SIZE)) bytes headroom)"
+            if [ "$SIZE" -le "$MAX_192" ]; then
+              echo "- boot.img vs 192 MiB ($MAX_192 bytes): within limit by $((MAX_192 - SIZE)) bytes"
+            else
+              echo "- boot.img vs 192 MiB ($MAX_192 bytes): exceeds limit by $((SIZE - MAX_192)) bytes"
+            fi
+          } | tee "$CM_BUILD_DIR/cm-artifacts/summary.md"
+      - name: Clean Apple inputs
+        script: |
+          set -e
+          trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          rm -rf "$WORK/UniXNU/out/ipsw" "$WORK/UniXNU/out/feeds"
+    artifacts:
+      - cm-artifacts/*
+      - cm-artifacts/boot.img
+      - cm-artifacts/build-kernel.log
+      - cm-artifacts/out-logs/*
