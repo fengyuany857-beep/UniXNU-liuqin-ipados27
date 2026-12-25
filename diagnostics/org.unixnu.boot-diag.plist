@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>org.unixnu.boot-diag</string>
+<key>ProgramArguments</key><array><string>/bin/bash</string><string>/Library/UnixNU/Diagnostics/boot-diag.sh</string></array>
+<key>RunAtLoad</key><true/>
+<key>ProcessType</key><string>Background</string>
+<key>StandardOutPath</key><string>/private/var/log/unixnu-diag-launch.log</string>
+<key>StandardErrorPath</key><string>/private/var/log/unixnu-diag-launch.log</string>
+</dict></plist>

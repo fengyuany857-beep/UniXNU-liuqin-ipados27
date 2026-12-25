@@ -178,7 +178,10 @@ loader = "firmware"
 title = "iPadOS 27 (liuqin)"
 dram_size = "0x80000000"
 skip_setup_tool = "scripts/seed-data-skip-setup.py"
-panic_screen = false
+# LOGCHAN: render kernel panics on the panel even when the persistent UFS log
+# channel is refused (native_ufs_log_open returns "no root layout" when
+# gStoreGeometry.valid == false).
+panic_screen = true
 kernel_args = [
   "kt_fixed_zones=120",
   "-no_slto_panic",
@@ -222,6 +225,7 @@ kernel_args = [
   "gpu-addon=1",
   "appsync=1",
   "ci-mps=0",
+  # LOGCHAN: iPadOS daily-driver stays log=0 (avoid periodic UFS writes); diagnostics boots pass log=1.
   "log=0",
   "build-tag=liuqin-b91",
   "usb=1",
@@ -392,7 +396,8 @@ unixnu = "../UniXNU"
   "gpu-power=9", "gpu-metal=1", "gpu-dcvs=1", "gpu-dcvs-min=5", "gpu-dcvs-boost-ms=1200",
   "thermal=1", "thermal-level=1",
   "fb-gpu=1", "fb-bgra=1", "no-lc=1", "gpu-addon=1",
-  "ci-mps=0", "log=0",
+  # LOGCHAN: persistent SHLOG001 v5 UFS log + vc-text on-screen console fallback.
+  "ci-mps=0", "log=1", "vc-text=1",
   "usb=1", "adsp=2", "battery=1", "audio=5", "wifi=5",
   "bluetooth=1",
   "board-clock=3", "vsync=120", "vsync-fixed=1",
