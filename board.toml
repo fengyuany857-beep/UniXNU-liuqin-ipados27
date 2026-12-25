@@ -71,6 +71,10 @@ patch_series = [
 # verbose-text-console.patch and omits Adreno740, shifting 1 unused stub site
 # in AppleM2ScalerCSCDriver while keeping 2 unresolved / 25 stubbed overall).
 regression_policy = ""
+
+# Profile lists replace earlier lists. Keep the USB additions local to iPadOS
+# so macOS retains its startup closure, including IONetworkingFamily for en0.
+[os_overrides."ipados-27.0.1-24A446".kernel.prelink]
 # iPadOS 27 profile roots plus native USB device (AppleUSBXDCI/DeviceMux) and host
 # (AppleUSBXHCI/Hub/HID/MassStorage) stacks matching UniXNU-sheng.
 roots = [
@@ -507,8 +511,3 @@ unixnu = "../UniXNU"
 # only fits the 192 MiB boot partition with UEFI chunk compression.
 "ramdisk_compression" = "uefi-chunks"
 "ramdisk_max_bytes" = 199229440
-
-# [infer] kernel.prelink.roots for macOS are taken from the core macos-27.3-26C5035r profile
-# (profiles/os/macos-27.3-26C5035r/profile.toml [kernel][prelink].roots, pinned
-# 8542980d02b4d2cc5c32ee3542de1760b2562aac), which the OS layer already supplies. No device
-# override is added unless liuqin's USB/Wi-Fi closure proves to need one.
