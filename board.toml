@@ -246,7 +246,7 @@ kernel_args = [
   "ca-free-wakeup=1",
   "armcpu-self-ipi=1",
   "armcpu-edge=1",
-  "data-persist=2",
+  "data-persist=2", "data-reset=1",
   "disable-watchdogd=1",
   "lite=1",
 ]
@@ -411,7 +411,7 @@ unixnu = "../UniXNU"
   "board-clock=3", "timebase-hz=24000000", "vsync=120", "vsync-fixed=1",
   "ca-triple-buffer=1", "ca-free-wakeup=1",
   "armcpu-self-ipi=1", "armcpu-edge=1",
-  "data-persist=2",
+  "data-persist=2", "data-reset=1",
 ]
 
 ["os_overrides"."macos-27.3-26C5035r"."payload"."install"]
