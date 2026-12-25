@@ -402,7 +402,8 @@ unixnu = "../UniXNU"
   "smp=1", "dpu-scanout=0",
   "gpu-power=9", "gpu-metal=1", "gpu-dcvs=1", "gpu-dcvs-min=5", "gpu-dcvs-boost-ms=1200",
   "thermal=1", "thermal-level=1",
-  "fb-gpu=1", "fb-bgra=1", "fb-half=2", "no-lc=1", "gpu-addon=1",
+  # v11: fb-gpu=0 pure CPU copy present (Neon OnePlus analysis 2026-12-26)
+  "fb-gpu=0", "fb-bgra=1", "fb-half=2", "no-lc=1", "gpu-addon=1",
   # LOGCHAN: persistent SHLOG001 v5 UFS log. vc-text dropped: kPETextMode suppresses the
   # Apple-logo graphics console and the first accepted swap kPEDisableScreens it anyway.
   "ci-mps=0", "log=1",
