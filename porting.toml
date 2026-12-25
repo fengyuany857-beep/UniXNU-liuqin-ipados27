@@ -4,7 +4,7 @@ schema_version = 1
 name = "liuqin"
 soc = "SM8475"
 os_profile = "ipados-27.0.1-24A446"
-summary = "Xiaomi Pad 6 Pro (liuqin, Qualcomm SM8475, 12GB/512GB) running standalone iPadOS 27.0.1 (24A446, arm64e) under UniXNU Format 2 with Adreno 730 Metal, 440 GiB persistent APFS, QCA6490 Wi-Fi, 4xCS35L41 quad speakers, and NT36532 full-screen touch."
+summary = "Xiaomi Pad 6 Pro (liuqin, Qualcomm SM8475, 12GB/512GB) running standalone iPadOS 27.0.1 (24A446, arm64e) under UniXNU Format 2 with Adreno 730 Metal, 440 GiB persistent APFS, QCA6490 Wi-Fi, 4xCS35L41 quad speakers, and NT36532 full-screen touch. An in-progress macOS 27.3 (26C5035r) override has its kernel and full boot.img built and its Wi-Fi en0 path ported, with S5 pending real-device validation."
 
 [[area]]
 id = "configuration"
@@ -28,6 +28,7 @@ procedure = [
 findings = [
   "Following official UniXNU-sheng Format 2 with ipados-27.0.1-24A446 keeps compatibility with upstream drivers and HyperOS without vendor DXE blobs.",
   "Registering SoftwareAES (IOAESAccelerator) for 24A446 unblocks AppleImage4 on /defaults so IOKit reaches busy=0 at 50 s instead of stalling boot for the 240 s quiet timeout.",
+  "The macOS 27.3 (26C5035r) os_overrides.\"macos-27.3-26C5035r\" block keeps liuqin on the Adreno740/AdrenoMetal/AirNir Turnip GPU addon and excludes sheng-only NativeMetal/QcomIris components.",
 ]
 completion = [
   "Configuration resolves cleanly, porting-record.py passes, and standalone boot_a boots directly into iPadOS 27.0.1.",
@@ -465,4 +466,41 @@ next_action = [
 ]
 evidence = [
   { kind = "device", reference = "reports/build73-daily-driver.md", command = "fastboot boot liuqin-linux-log.img && python3 scripts/read-liuqin-log.py --http --out logs", revision = "9ac08a50a0b3f953d1938344d9f751cc77947046", result = "Captured and decoded liuqin-b73-00000008ea16a815 (155 slots, 128 KiB msgbuf, 0 errors)." },
+]
+
+[[area]]
+id = "macos-27-3"
+status = "implemented"
+components = []
+paths = ["board.toml", "configs/liuqin_macos_defconfig", ".github/workflows/macos-build-liuqin.yml", "codemagic.yaml", "WIFIPORT.md", "package/ShengEthernet.cpp", "package/WifiAwdlIoucRing.h", "package/LegacyDisplayProbe.cpp", "scripts/build-liuqin-gop-display-27.py"]
+inputs = [
+  "macOS 27.3 (26C5035r, arm64e) profile selected by board.toml [os_overrides.\"macos-27.3-26C5035r\"] and configs/liuqin_macos_defconfig, pinned to core 8542980d02b4d2cc5c32ee3542de1760b2562aac.",
+  "Qualcomm QCA6490 Wi-Fi and Adreno 730 GPU hardware from the liuqin iPadOS baseline.",
+]
+configuration = [
+  "macOS override targets Mac17,11 (T6050 chip_id 6050), a 6 GiB managed memory window, 4 KiB pages, a 256 MiB payload, and the 202375168-byte boot.img size cap.",
+  "GPU addon follows liuqin's Adreno740/AdrenoMetal/AirNir Turnip route; sheng-only NativeMetal and QcomIris components are not included.",
+  "Wi-Fi en0 is ShengEthernet (IOEthernetController of the original IONetworkingFamily, ethernet=1), carrying WifiNet frames and the radio address from /chosen/mac-address-wifi0.",
+]
+procedure = [
+  "Build the macOS 27.3 kernel and full boot.img with .github/workflows/macos-build-liuqin.yml (steps=full) or codemagic.yaml workflow liuqin-macos-full.",
+  "For S5, fastboot boot the built macOS boot.img non-destructively on hardware and collect SHLOG/diagnostics evidence before promoting this area to device-verified.",
+]
+findings = [
+  "macOS 27.3 kernel and full boot.img have been built for liuqin.",
+  "The Wi-Fi en0 path has been ported via ShengEthernet, which starts before the radio, attaches WifiNet frames, and exposes en0 to airportd (WIFIPORT.md).",
+  "S5 (real-device boot and hardware validation) is still pending; no macOS hardware verification is claimed yet.",
+]
+completion = [
+  "S5 real-device boot of the macOS 27.3 kernel/full boot.img, with captured boot, network, GPU, display, and input evidence on Xiaomi Pad 6 Pro.",
+]
+limits = [
+  "macOS 27.3 has no real-device run on liuqin yet; Wi-Fi association and subsystem validation remain pending S5.",
+]
+next_action = [
+  "Run S5 on real hardware with fastboot boot only, capture device evidence, then update this area's status and evidence.",
+]
+evidence = [
+  { kind = "source", reference = "WIFIPORT.md", result = "Documents the ShengEthernet en0 port, /chosen/mac-address-wifi0 adaptation, and first-boot verification plan." },
+  { kind = "source", reference = ".github/workflows/macos-build-liuqin.yml", result = "Defines the macOS 27.3 kernel, payload, and boot.img build with the 202375168-byte size assertion." },
 ]

@@ -434,7 +434,8 @@ unixnu = "../UniXNU"
 "owned_memory_outside_reserved" = []
 
 ["os_overrides"."macos-27.3-26C5035r"."payload"."runtime"]
-# [sheng] macOS runtime target with NativeMetal direct Adreno GPU addon and owner trust.
+# [sheng] macOS runtime target with owner trust; liuqin's GPU addon uses the AdrenoMetal/Turnip route
+# (Adreno740/AdrenoMetal/AirNir), not sheng's NativeMetal direct Adreno addon.
 "target" = "macos27"
 "build" = "26C5035r"
 "gpu_addon" = true

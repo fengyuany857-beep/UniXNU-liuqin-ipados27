@@ -1,5 +1,9 @@
 # UniXNU-liuqin (Xiaomi Pad 6 Pro)
 
+## macOS 27.3 Port (`macos-27.3-26C5035r`)
+
+Alongside the device-verified iPadOS 27.0.1 target documented below, this branch carries a **macOS 27.3 (`26C5035r`, `arm64e`)** port profile for `liuqin` (`board.toml` `os_overrides."macos-27.3-26C5035r"`). Current status: the macOS **kernel and full `boot.img` have been built**, the **Wi-Fi `en0` path has been ported** (`ShengEthernet` over the original `IONetworkingFamily`, enabled with `ethernet=1`), and the GPU addon follows liuqin's **AdrenoMetal/Turnip** route (`Adreno740`/`AdrenoMetal`/`AirNir`, not sheng's `NativeMetal`/`QcomIris` components). Stage **S5** (real-device boot and hardware validation) is still pending, so no macOS hardware result is claimed yet. All iPadOS 27.0.1 documentation below is retained unchanged.
+
 Official **UniXNU Format 2** device repository for **Xiaomi Pad 6 Pro** (`liuqin`, Qualcomm SM8475 / Snapdragon 8+ Gen 1, 12GB + 512GB) running **standalone iPadOS 27.0.1 (`24A446`, `arm64e`, `xnu-12377.121.6`)**.
 
 For full hardware inputs, technical findings, and device-verified evidence, see the authoritative porting record in [porting.toml](porting.toml) and [reports/build73-daily-driver.md](reports/build73-daily-driver.md).
