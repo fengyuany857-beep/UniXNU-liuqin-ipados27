@@ -136,17 +136,17 @@ static_assert(sizeof(sheng_apple80211req_wire) == 40 &&
 
 namespace {
 
-// liuqin: the WiFi radio's address is the one LiuqinWifiPlatform publishes to /chosen/mac-address-wifi0
-// (from the QCA6490 firmware's wlan_mac.bin / installation identity), the same address WifiNet.cpp reports
-// to the wireless framework. FNV-1a of /chosen/unique-chip-id stays as the fallback so the controller still
-// starts before the module has derived a station address.
+// Prefer the board address, otherwise derive a stable local unicast address
+// before both the en0 registration and the QCA6490 vdev creation.
 bool radioAddress(uint8_t m[6]) {
     IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
     OSData *published = chosen ? OSDynamicCast(OSData, chosen->getProperty("mac-address-wifi0")) : nullptr;
     if (published && published->getLength() == 6) {
         memcpy(m, published->getBytesNoCopy(), 6);
-        OSSafeReleaseNULL(chosen);
-        return true;
+        if (!(m[0] & 1) && (m[0] | m[1] | m[2] | m[3] | m[4] | m[5])) {
+            OSSafeReleaseNULL(chosen);
+            return true;
+        }
     }
     OSData *id = chosen ? OSDynamicCast(OSData, chosen->getProperty("unique-chip-id")) : nullptr;
     uint64_t seed = 0;
@@ -161,6 +161,9 @@ bool radioAddress(uint8_t m[6]) {
 }
 
 }  // namespace
+
+// Resolve the same installation address before either asynchronous probe starts.
+extern "C" bool liuqin_en0_address(uint8_t out[6]) { return radioAddress(out); }
 
 // The wireless framework's connection to the interface (IOServiceOpen type 0), the transport it uses before it falls back to ioctls;
 // only this one returns the request's own result, which the framework's scan needs to find the end of the result list. Methods, as

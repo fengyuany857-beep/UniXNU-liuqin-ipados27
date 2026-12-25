@@ -36,6 +36,7 @@ extern "C" {
 #include <stdarg.h>
 #include "nw_abi.h"
 #include "nw_control_endpoint.h"
+#include "WifiAssociation.h"
 #include "WifiScan.h"
 #include "WifiScanResult.h"
 #include "WifiScanPolicy.h"
@@ -107,20 +108,6 @@ static_assert(sizeof(assoc_event27) == 540 && __builtin_offsetof(assoc_event27, 
 using channel = sheng_wifi_channel;
 struct channels_list { uint32_t version, count; channel list[401]; uint32_t unused; };           // 4824 bytes
 using scan_result = sheng_wifi_scan_result;                                                       // 0x8e8 bytes (WifiScanResult.h)
-struct assoc_parameters {
-  uint32_t ssid_length; uint8_t ssid[32]; uint8_t bssid[6], unused[2];
-  uint32_t key_version, key_length, key_cipher; uint16_t key_flags, key_index; uint8_t key[64];
-};
-struct assoc_request {                                                                            // legacy: 592 bytes
-  uint32_t version; uint16_t mode, auth_lower, auth_upper, unused;
-  assoc_parameters network; uint8_t rest[0x250 - 0x88];
-};
-// 24A446 IO80211 __performAssociation uses 32-bit authentication fields. The network
-// prefix moves by four bytes; the trailing fields also grow. Both requests use version 1.
-struct assoc_request27 {                                                                          // 656 bytes
-  uint32_t version; uint16_t mode, unused; uint32_t auth_lower, auth_upper;
-  assoc_parameters network; uint8_t rest[0x290 - 0x8c];
-};
 struct link_event { uint8_t down, unused0[3]; int32_t rssi; uint16_t snr, noise; uint8_t unused1[4]; uint8_t involuntary, unused2[3]; uint32_t reason, subreason; uint8_t unused3[4]; };
 static_assert(sizeof(scan_result) == SHENG_WIFI_SCAN_RESULT_BYTES && __builtin_offsetof(scan_result, ssid_length) == 0x60 &&
               __builtin_offsetof(scan_result, age_ms) == 0x84 && __builtin_offsetof(scan_result, elements) == SHENG_WIFI_SCAN_ELEMENTS &&
@@ -624,7 +611,7 @@ int apple80211(bool set, apple80211req &rq) {
       // The held results are asked for: answer from cache when fresh results exist and post kEvScanDone so CoreWiFi reads them; stale cache triggers a real on-air scan.
       if (scanType == kScanTypeCached && fresh > 0) {
         if (!gCachedScan) gCachedScan = thread_call_allocate(cached_scan_done, nullptr);
-        gScanning = 1; gScanCursor = 0; gResultsShown = 24;
+        __atomic_store_n(&gScanning, 1u, __ATOMIC_RELEASE); gScanCursor = 0; gResultsShown = 24;
         uint64_t at; clock_interval_to_deadline(50, kMillisecondScale, &at);
         thread_call_enter_delayed(gCachedScan, at);
         return 0; }
@@ -637,10 +624,10 @@ int apple80211(bool set, apple80211req &rq) {
       if (!sheng_wifi_scan_on_air(&gAir, link, now - gLinkUpMs, fresh > 0, mhz, frequencies, now)) {
         if (!gCachedScan) gCachedScan = thread_call_allocate(cached_scan_done, nullptr);
         static unsigned answered; if (++answered <= 8 || answered % 64 == 0) log(6, "wifi-net: scan %u while joined: answered from the cache", answered);
-        gScanning = 1; gScanCursor = 0; gResultsShown = 24; uint64_t at; clock_interval_to_deadline(2000, kMillisecondScale, &at); thread_call_enter_delayed(gCachedScan, at); return 0; }
+        __atomic_store_n(&gScanning, 1u, __ATOMIC_RELEASE); gScanCursor = 0; gResultsShown = 24; uint64_t at; clock_interval_to_deadline(2000, kMillisecondScale, &at); thread_call_enter_delayed(gCachedScan, at); return 0; }
       // (a request that meets a scan under way is merged into it by the module, and its own channels may not be visited)
       const bool merged = __atomic_load_n(&gScanning, __ATOMIC_ACQUIRE) != 0;
-      gScanning = 1; gScanCursor = 0; gResultsShown = link == ShengWifiLinkNone ? 0 : 24;
+      __atomic_store_n(&gScanning, 1u, __ATOMIC_RELEASE); gScanCursor = 0; gResultsShown = link == ShengWifiLinkNone ? 0 : 24;
       int result = nw_wifi_scan_frequencies(ssid && ssidLength && ssidLength <= 32 ? ssid : nullptr, ssid && ssidLength <= 32 ? ssidLength : 0,
                                             frequencies ? mhz : nullptr, frequencies);
       if (result) { __atomic_store_n(&gScanning, 0u, __ATOMIC_RELEASE); return ENETDOWN; }
@@ -712,6 +699,17 @@ int apple80211(bool set, apple80211req &rq) {
     static const uint16_t known[] = { 2412, 2417, 2422, 2427, 2432, 2437, 2442, 2447, 2452, 2457, 2462, 5180, 5200, 5220, 5240, 5745, 5765, 5785, 5805, 5825 };
     for (uint16_t f : known) { fill_channel(*reinterpret_cast<channel *>(&out.chans.list[n]), f); out.chans.list[n].flags |= 0x80; n++; }
     out.chans.count = n; return copy_out(rq, &out.chans, sizeof out.chans); }
+#if SHENG_WIFI_ETHERNET
+  case LIUQIN_SCAN_ENTRY: {
+    if (rq.req_val < 0 || rq.req_len != sizeof out.res) return EINVAL;
+    if (__atomic_load_n(&gScanning, __ATOMIC_ACQUIRE)) return EAGAIN;
+    nw_bss_info b;
+    if (nw_wifi_bss_get(rq.req_val, &b)) return ENOENT;
+    if (sheng_wifi_held_stale(b.age_ms)) return ESTALE;
+    fill_result(out.res, b, rq.req_len);
+    return copy_out(rq, &out.res, sizeof out.res);
+  }
+#endif
   case kScanResult: {
     // A held network that has not been heard for a minute is passed over (WifiScanPolicy.h).
     nw_bss_info b; const int count = nw_wifi_bss_count();

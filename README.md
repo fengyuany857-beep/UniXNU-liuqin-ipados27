@@ -8,6 +8,8 @@ Official **UniXNU Format 2** device repository for **Xiaomi Pad 6 Pro** (`liuqin
 
 For full hardware inputs, technical findings, and device-verified evidence, see the authoritative porting record in [porting.toml](porting.toml) and [reports/build73-daily-driver.md](reports/build73-daily-driver.md).
 
+For the macOS WPA2-Personal profile, scan command and DHCP checks, see [Wi-Fi setup](WIFIPORT.md#macos-wpa2-personal-service).
+
 ## Hardware Status (`ipados-27.0.1-24A446`)
 
 | Subsystem | Status | Notes |
