@@ -399,6 +399,10 @@ unixnu = "../UniXNU"
   # LOGCHAN: persistent SHLOG001 v5 UFS log + vc-text on-screen console fallback.
   "ci-mps=0", "log=1", "vc-text=1",
   "usb=1", "adsp=2", "battery=1", "audio=5", "wifi=5",
+  # macOS Wi-Fi: en0 is ShengEthernet (IOEthernetController of the original IONetworkingFamily), which carries
+  # WifiNet's frames and carries the radio's address from /chosen/mac-address-wifi0. ethernet=1 starts it with
+  # the late probes (sheng precedent); awdl=0 (absent) keeps awdl0 off.
+  "ethernet=1",
   "bluetooth=1",
   "board-clock=3", "vsync=120", "vsync-fixed=1",
   "ca-triple-buffer=1", "ca-free-wakeup=1",

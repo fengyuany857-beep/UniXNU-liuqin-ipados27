@@ -534,6 +534,7 @@ extern void sheng_adsp_probe(void);
 extern void sheng_battery_probe(void);
 extern void sheng_audio_probe(void);
 extern "C" void sheng_software_aes_probe(void) __attribute__((weak_import));
+extern "C" void sheng_ethernet_probe(void) __attribute__((weak_import));   // macOS builds only (ShengEthernet.cpp)
 extern void liuqin_adreno_start_optional(void);
 extern void liuqin_wifi_start_optional(void) __attribute__((weak_import));
 extern void native_hid_input_probe(void);
@@ -679,6 +680,11 @@ void native_legacy_display_late_probe(void) {
     sheng_audio_probe();
     liuqin_adreno_start_optional();
     if (liuqin_wifi_start_optional) liuqin_wifi_start_optional();
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+    // en0 (ShengEthernet.cpp, ethernet=1): before the radio so IOTimeSyncFamily's clocksyncd never stalls on a
+    // missing clock identifier and WindowServer does not wait on it; it carries WifiNet's frames once attached.
+    if (sheng_ethernet_probe) sheng_ethernet_probe();
+#endif
     if (sheng_bluetooth_probe) sheng_bluetooth_probe();
     sheng_buttons_probe();
     sheng_backlight_probe();
