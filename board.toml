@@ -394,7 +394,8 @@ unixnu = "../UniXNU"
   "offline-legacy-register=1", "offline-legacy-gop=1", "offline-legacy-unit-scale=2",
   "offline-legacy-pm=1", "offline-legacy-validate=1", "offline-legacy-transfer=1",
   "offline-legacy-cpu-present=1", "offline-legacy-phase=4", "offline-key-events=1",
-  "aks=1", "aks-sls=3", "aks-data-identity=1", "aks-keybag=1",
+  # aks-data-identity/aks-keybag removed for v8 bisect (silent early hang, v7 log identical to v6)
+  "aks=1", "aks-sls=3",
   "offline-hid-input=1", "offline-hid-home=1",
   "touch=4", "touch-hid=1", "touch-fw=0",
   "buttons=1", "backlight=1", "cpufreq=4", "cpufreq-l3=1",
