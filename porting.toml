@@ -489,18 +489,21 @@ procedure = [
 findings = [
   "macOS 27.3 kernel and full boot.img have been built for liuqin.",
   "The Wi-Fi en0 path has been ported via ShengEthernet, which starts before the radio, attaches WifiNet frames, and exposes en0 to airportd (WIFIPORT.md).",
-  "S5 (real-device boot and hardware validation) is still pending; no macOS hardware verification is claimed yet.",
+  "The device owner reported the Apple logo and progress bar followed by a black screen with a cursor at the bottom left in portrait orientation. No kernel or WindowServer trace accompanied the report.",
+  "The pinned GOP backend marked the primary display powered but skipped its requested power state. The working 26C5035r liuqin reference sets both states to on and documents that swap_submit silently drops frames when the requested state is off. The macOS GOP builder now applies that state request.",
+  "Liuqin exposes its native 1800x2880 GOP dimensions. The working reference implements landscape by rotating copied pixels into the portrait GOP buffer. Direct DPU scanout is disabled in both liuqin profiles based on the iPadOS DPU 8.1 results.",
 ]
 completion = [
   "S5 real-device boot of the macOS 27.3 kernel/full boot.img, with captured boot, network, GPU, display, and input evidence on Xiaomi Pad 6 Pro.",
 ]
 limits = [
-  "macOS 27.3 has no real-device run on liuqin yet; Wi-Fi association and subsystem validation remain pending S5.",
+  "The macOS framebuffer change, Wi-Fi association, and remaining subsystem validation still need real-device verification.",
 ]
 next_action = [
-  "Run S5 on real hardware with fastboot boot only, capture device evidence, then update this area's status and evidence.",
+  "Use fastboot boot to check for login or desktop rendering. Compare the display accepted/rejected and GPU/CPU copy counts, the Metal accelerator registration status, and any WindowServer exit in the boot logs.",
 ]
 evidence = [
   { kind = "source", reference = "WIFIPORT.md", result = "Documents the ShengEthernet en0 port, /chosen/mac-address-wifi0 adaptation, and first-boot verification plan." },
   { kind = "source", reference = ".github/workflows/macos-build-liuqin.yml", result = "Defines the macOS 27.3 kernel, payload, and boot.img build with the 202375168-byte size assertion." },
+  { kind = "source", reference = "https://github.com/verssionhack/UniXNU-liuqin/blob/797da65a7798f588a6b6b6f8a0010cc1c5f207a7/scripts/liuqin-analysis/r102-gpu/NativeLegacyDisplay.cpp#L529-L539", result = "The desktop baseline documents the macOS swap_submit power-state gate and sets both requested and actual power on." },
 ]
