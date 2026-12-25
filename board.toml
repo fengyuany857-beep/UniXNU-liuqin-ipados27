@@ -452,9 +452,10 @@ unixnu = "../UniXNU"
 # [meng] liuqin audio HAL kept (build-sheng-audio-hal.py) with the macOS deployment target.
 "audio_tool" = "scripts/build-sheng-audio-hal.py"
 "audio_target" = "arm64e-apple-macos27.0"
-# Wi-Fi userspace supplicant deferred: sheng's scripts/build-wifi-userspace.py is
-# ath12k-specific and does not exist in this repo; liuqin ath11k macOS supplicant
-# is a later adaptation step (kernel wifi=5 stays on).
+# macOS en0 WPA2 frontend for the ath11k station. Credentials live on Data.
+"wifi_tool" = "scripts/build-wifi-userspace.py"
+"wifi_target" = "macos27"
+"wifi_bin_prefix" = "bin"
 # [sheng] patched Bluetooth daemon/BlueTool with target macos27.
 "bluetooth_tool" = "scripts/build-bluetooth-userspace.py"
 "bluetooth_target" = "macos27"

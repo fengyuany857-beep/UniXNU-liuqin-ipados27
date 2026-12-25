@@ -29,8 +29,20 @@ static u32 last_wmi[8], wmi_count;
  * there reenters a half-registered driver through the cooperative waits.
  * Consume this notification only after core bring-up has unwound. */
 static void registered(struct ieee80211_hw *hw) { registered_hw = hw; }
+static u8 station_address[6];
+void nw_wifi_set_station_address(const u8 address[6])
+{
+    memcpy(station_address, address, sizeof(station_address));
+}
+
 static int station_identity(struct ieee80211_hw *hw)
 {
+    if (is_valid_ether_addr(station_address)) {
+        struct ath11k *ar = hw->priv;
+        memcpy(hw->wiphy->perm_addr, station_address, 6);
+        memcpy(ar->mac_addr, station_address, 6);
+        return 0;
+    }
     if (is_valid_ether_addr(hw->wiphy->perm_addr)) return 0;
     const u8 *data; size_t bytes;
     if (!lx_plat->fw_get || lx_plat->fw_get("wlan_mac.bin", &data, &bytes)) return -ENODEV;

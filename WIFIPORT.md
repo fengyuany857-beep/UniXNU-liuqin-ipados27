@@ -60,25 +60,53 @@ not the board. No `gen-board-abi.py` run is needed.
 
 ## Risks / limits
 
-- **Userspace supplicant still deferred** (unchanged from board.toml's note): joining relies on the macOS
-  wireless daemon path (airportd + NativeSandboxGrantProcess + sheng-wifi-association-event.patch,
-  `wifi=5` already set). sheng additionally stages a native `unixnu-wpa_supplicant`
-  (`scripts/build-wifi-userspace.py`, macos27 target); porting it is the next step if airportd does not
-  complete association on hardware. Kernel `wifi-aj` auto-join cannot help here:
-  `LiuqinWifiPlatform`'s `sheng_wifi_file` always returns −1.
 - **vtable verification is build-time**: if the core pin moves or the 26C5035r collection changes, the
   `require()` checks fail loudly (by design). The fixture is collection-bound, not board-bound.
 - **AWDL path compiled in but off**: `WifiAwdlIoucRing.h` and the awdl0 controller code compile, but
   `awdl=1` is not set; `gAwdlEnabled` stays false and the en0 caps/VIF hooks are inert.
-- **MAC source change** (`/chosen/mac-address-wifi0`): the early stub MAC
-  (`00:03:7f:12:be:80`, published at worker start) may be what en0 picks up if the probe races ahead of the
-  firmware read; the fallback FNV path covers the not-yet-published case. First-boot validation must
-  confirm en0's address equals the joined radio's.
+- **MAC identity**: macOS resolves the board address or a local address derived from the unique chip ID
+  before starting either worker. Confirm en0 and the QCA6490 station report the same address.
 - **First-boot only after real-device test**: per porting.toml discipline, update
   `[area] network`/macOS evidence after the test and re-run
   `python3 ../UniXNU/scripts/porting-record.py check --device .`.
 - **Boot image budget**: three extra objects (controller + 2 thunk objects, roughly the size sheng adds)
   go into the 256 MiB macOS payload; the `202375168`-byte bootimg cap unchanged. Watch the build log.
+
+## macOS WPA2-Personal service
+
+The macOS runtime builds and signs `liuqin-wifi` and installs its LaunchDaemon through the
+[sheng Data addon path](https://github.com/UniXNU/UniXNU-sheng/blob/main/scripts/build-wifi-userspace.py).
+The [OnePlus service](https://github.com/yzddmr6/onepluspad-2pro-macos/tree/HEAD/userland/wifi-services/sm8750-wifi-supplicant)
+inspired the root-only profile. Liuqin uses the existing Apple80211 ioctl path. Its shared
+`nw_sta.c` owns EAPOL, key installation and link authorization. The daemon requests a directed
+scan, selects the strongest matching WPA2-PSK/CCMP BSSID and leaves existing associations alone.
+It checks the SSID, BSSID, WPA2 mode, association result and link state before DHCP. If configd
+has no lease after four seconds it requests DHCP via `ipconfig` and checks again every 30 seconds.
+
+On the tablet, after a full macOS payload build and temporary boot, list networks with
+`sudo /private/var/ngpu/bin/liuqin-wifi --scan`. To enable automatic join, create the profile
+on the tablet only. Use a single SSID of 1–32 bytes and a printable ASCII passphrase of
+8–63 bytes, two LF-terminated lines with no quotes.
+
+```sh
+sudo install -o root -g wheel -m 600 /dev/null /private/etc/liuqin-wifi.conf
+sudo vi /private/etc/liuqin-wifi.conf
+```
+
+```text
+ssid=YOUR_NETWORK
+psk=YOUR_PASSPHRASE
+```
+
+Start or reload with `sudo launchctl kickstart -k system/org.unixnu.liuqin.wifi`.
+The daemon retries after link loss. A rejected key delays the next attempt by 60 seconds.
+To stop automatic joins, remove the profile and kickstart the service again. Disconnect in
+Settings to end the current association. With no profile the job exits successfully.
+
+Check `log show --last 5m --predicate 'process == "liuqin-wifi"'`, then
+`ipconfig getpacket en0` and `ipconfig getifaddr en0`. Verify a lease and gateway reachability.
+The profile requires DHCP and supports networks with optional or disabled protected management frames.
+Device verification on 26C5035r is pending.
 
 ## How to verify
 

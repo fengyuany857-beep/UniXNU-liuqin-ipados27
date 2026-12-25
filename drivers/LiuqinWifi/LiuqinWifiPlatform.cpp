@@ -31,6 +31,8 @@ void sheng_wifi_net_start(const uint8_t mac[6]);
 // module is carried by an IOEthernetController and the symbol is not emitted (XNU_TARGET_OS_OSX branch there).
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 #define LIUQIN_WIFI_NET_STATIC_INIT 0
+bool liuqin_en0_address(uint8_t out[6]);
+void nw_wifi_set_station_address(const uint8_t address[6]);
 #else
 #define LIUQIN_WIFI_NET_STATIC_INIT 1
 void native_wifi_net_static_init(void) __asm__("__GLOBAL__sub_I_WifiNet.cpp");
@@ -674,8 +676,10 @@ void publishMacDT(const uint8_t m[6]) {
 }
 void worker(void *,wait_result_t) {
  thread_set_thread_name(current_thread(), "liuqin-wifi");
+#if LIUQIN_WIFI_NET_STATIC_INIT
  // Publish MAC into /chosen before wifid/MobileGestalt starts (matches UniXNU-sheng WifiProbe.cpp).
  {static const uint8_t kEarlyMac[6]={0x00,0x03,0x7f,0x12,0xbe,0x80};publishMacDT(kEarlyMac);}
+#endif
  native_wifi_stats[0] = 1;
  // UFS owns another SID on the same APPSSMMU: serialize initial bank lease.
  unsigned n=0;for(;n<180&&!pong_ufs_ready();n++)IOSleep(500);
@@ -763,5 +767,14 @@ extern "C" __attribute__((weak)) unsigned boot_cpu_kick(char *out,unsigned size)
 extern "C" void liuqin_wifi_start_optional(void) {
  uint32_t enabled=0;if(!PE_parse_boot_argn("wifi",&enabled,sizeof enabled)||!enabled)return;
  static uint32_t started;if(__atomic_exchange_n(&started,1,__ATOMIC_ACQ_REL))return;
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+ // en0 is registered before the radio. Use its MAC for the WPA2 station
+ // and DHCP client, even if firmware subsequently reports another address.
+ uint8_t address[6];
+ if (liuqin_en0_address(address)) {
+  publishMacDT(address);
+  nw_wifi_set_station_address(address);
+ }
+#endif
  thread_t t=nullptr;if(kernel_thread_start(worker,nullptr,&t)==KERN_SUCCESS)thread_deallocate(t);else log(3,"WiFi worker allocation failed");
 }
