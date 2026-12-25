@@ -246,7 +246,7 @@ kernel_args = [
   "ca-free-wakeup=1",
   "armcpu-self-ipi=1",
   "armcpu-edge=1",
-  "data-persist=2", "data-reset=1",
+  "data-persist=2",
   "disable-watchdogd=1",
   "lite=1",
 ]
