@@ -1,0 +1,26 @@
+diff --git a/libkern/os/atomic_private.h b/libkern/os/atomic_private.h
+index 9fa4a87..efd2c49 100644
+--- a/libkern/os/atomic_private.h
++++ b/libkern/os/atomic_private.h
+@@ -148,7 +148,20 @@
+  * @discussion
+  * OS_ATOMIC_USE_LLSC implies OS_ATOMIC_HAS_LLSC.
+  */
+-#if defined(__arm64__) && defined(__ARM_ARCH_8_2__)
++/*
++ * The legacy unsuffixed arch macro __ARM_ARCH_8_2__ is not defined by every clang that
++ * targets an armv8.2+ AArch64 profile: newer Apple clang (the Xcode 26.3 toolchain,
++ * LLVM 21-based) defines only the suffixed __ARM_ARCH_8_2A__ form. arm64e is an
++ * armv8.3-a profile, so the CAS implementation of os_atomic_rmw_loop() is expected
++ * either way; accept the suffixed 8.2+ macros as well so OS_ATOMIC_USE_LLSC stays 0
++ * on both the older and the newer toolchains and the "Expecting CAS implementation of
++ * os_atomic_rmw_loop()" #error in osfmk/kern/sched_clutch.c does not fire.
++ */
++#if defined(__arm64__) && (defined(__ARM_ARCH_8_2__) || \
++    defined(__ARM_ARCH_8_2A__) || defined(__ARM_ARCH_8_3A__) || \
++    defined(__ARM_ARCH_8_4A__) || defined(__ARM_ARCH_8_5A__) || \
++    defined(__ARM_ARCH_8_6A__) || defined(__ARM_ARCH_8_7A__) || \
++    defined(__ARM_ARCH_8_8A__) || defined(__ARM_ARCH_8_9A__))
+ #define OS_ATOMIC_USE_LLSC  0
+ #else
+ #define OS_ATOMIC_USE_LLSC  OS_ATOMIC_HAS_LLSC
