@@ -268,6 +268,12 @@ workflows:
           if [ -d "$WORK/UniXNU/out/liuqin" ]; then
             while IFS= read -r f; do
               [ -n "$f" ] || continue
+              # Bootstrap links before the storage archives exist. Reaching
+              # prelink means the subsequent kernel link already succeeded.
+              if [[ "$f" == */kernel-bootstrap.log && -f "${f%/*}/prelink.log" ]]; then
+                echo "Skipping bootstrap diagnostics after successful kernel link ($f)"
+                continue
+              fi
               if grep -qE "Undefined symbols|error:|failed|regression" "$f" 2>/dev/null; then
                 echo "=== $f (tail) ==="
                 tail -n 35 "$f"
