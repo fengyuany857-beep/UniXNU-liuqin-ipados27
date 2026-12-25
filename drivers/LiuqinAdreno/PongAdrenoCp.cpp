@@ -24,6 +24,8 @@
 extern "C" const uint8_t PongAdrenoSqeFirmware[], PongAdrenoZapMdt[], PongAdrenoZapCode[], PongAdrenoZapSignature[];
 extern "C" const size_t PongAdrenoSqeFirmwareBytes, PongAdrenoZapMdtBytes, PongAdrenoZapCodeBytes, PongAdrenoZapSignatureBytes;
 extern "C" volatile uint32_t native_adreno_wc_enabled;
+extern "C" volatile uint32_t native_adreno_owned_coherent;
+extern "C" volatile uint32_t native_adreno_io_coherent;
 extern "C" volatile uint32_t native_adreno_cp_aperture[4];
 extern "C" uint64_t (*native_adreno_vm_now_us)(void);
 extern "C" void native_adreno_gpu_interrupt(uint32_t status);
@@ -590,14 +592,25 @@ IOReturn PongAdrenoCpStart(PongGpuGmuDevice *gmu)
         unsigned wc = 1;
         PE_parse_boot_argn("gpu-wc", &wc, sizeof(wc));
         native_adreno_wc_enabled = wc ? 1 : 0;
+        unsigned owned_coh = 0;
+        PE_parse_boot_argn("gpu-owned-coherent", &owned_coh, sizeof(owned_coh));
+        if (owned_coh == 1) {
+            // SM8475 Adreno 730 IO coherence verified on liuqin (verssionhack coherenceProbe).
+            // Turnip + metal2vulkan refuse the device without HOST_VISIBLE|HOST_COHERENT|HOST_CACHED,
+            // which only appears once both flags report NativeAdrenoParamsOwnedCoherent.
+            native_adreno_io_coherent = 1;
+            native_adreno_owned_coherent = 1;
+        }
     }
     openCpAperture();
     const uint64_t va_size = gpu->input_bits > 32 ? (UINT64_C(1) << gpu->input_bits) - GpuClientVaStart : 0;
+    const uint32_t dev_flags = NativeAdrenoDeviceClientIova |
+        (native_adreno_io_coherent ? NativeAdrenoDeviceCachedCoherent : 0u);
     gpu->backend = {
         vm, &gpu->submit, &gpu->ring, &gpu->timer, &gpu->status,
         {nullptr, now, idle},
         {PongAdrenoChipId, PongAdrenoGmemBytes, GmemBaseIova, 0x1fffffffff000ULL, GpuClientVaStart, va_size,
-         PongAdrenoHighestBankBit, 6, 1, 4, NativeAdrenoDeviceClientIova, 0},
+         PongAdrenoHighestBankBit, 6, 1, 4, dev_flags, 0},
         gpu->input_bits, gpu->output_bits, client_healthy
     };
     note("CP ready; nonsecure fence ok", 0, fence, ticks);

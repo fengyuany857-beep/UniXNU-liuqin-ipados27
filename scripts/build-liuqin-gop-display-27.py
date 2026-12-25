@@ -192,24 +192,11 @@ nld_path = ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp'
 original_nld = nld_path.read_text()
 nld_text = original_nld
 
-# On 26C5035r, swap_submit can return success without queuing a frame when
-# the display's requested state is off. Report both requested and actual
-# power as on for the primary framebuffer that firmware already lit.
-power_request = (
-    '    void announcePoweredByFirmware() {\n'
-    '        OriginalLegacyStateRequest request={1,0,0,1,1,{}};\n'
-)
-power_request_by_os = (
-    '    void announcePoweredByFirmware() {\n'
-    '#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS\n'
-    '        OriginalLegacyStateRequest request={0,1,0,1,1,{}};\n'
-    '#else\n'
-    '        OriginalLegacyStateRequest request={1,0,0,1,1,{}};\n'
-    '#endif\n'
-)
-if power_request_by_os not in nld_text:
-    require(nld_text.count(power_request) == 1, 'NativeLegacyDisplay.cpp firmware power request changed')
-    nld_text = nld_text.replace(power_request, power_request_by_os, 1)
+# NOTE: PR #8 reported requested=1 from announcePoweredByFirmware() on macOS; reverted for the
+# black-screen isolation build. With requested=1 the first blank swap disables the boot console
+# (Apple logo) and, without offline-legacy-cpu-present=1, deadlocked swap retirement. Now that
+# offline-legacy-cpu-present=1 and GPU coherence are in, retest requested=1 only if the SHLOG001
+# log shows native_legacy_swap_accepted_count == 0 (WindowServer never requests power-on).
 
 # Adapt NativeLegacyDisplay DPU direct scanout to auto-detect liuqin's active DPU 8.1 pipes, CTL, boot IOVA, and stride.
 if 'directBootStride' not in nld_text:

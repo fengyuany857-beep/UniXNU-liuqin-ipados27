@@ -383,7 +383,9 @@ unixnu = "../UniXNU"
 "size_mib" = 256
 # [sheng] base macOS switches; [meng] liuqin additions kept from its iPadOS line
 # (gpu-dcvs trio, cpufreq-l3, battery, board-clock, ca-free-wakeup, armcpu-edge);
-# [infer] appsync/lite/disable-watchdogd are iPadOS-only in sheng and are NOT carried over.
+# [infer] appsync/lite are iPadOS-only and NOT carried over; disable-watchdogd and the
+# gpu-owned-coherent/gpu-bundle-system/offline-legacy-cpu-present switches ride in
+# package/BootWatchdogPolicy.c PE_builtin_boot_args (sheng macOS precedent).
 # touch-fw=0: owner unit is CSOT panel (NT36532 PID=0x5973, confirmed 2026-12-25).
 "kernel_args" = [
   "debug=0x14e", "kt_fixed_zones=120", "-no_slto_panic", "use_contiguous_hint=0",
@@ -391,7 +393,7 @@ unixnu = "../UniXNU"
   "offline-mobile-graphics-load=1", "offline-mobile-graphics-client=1",
   "offline-legacy-register=1", "offline-legacy-gop=1", "offline-legacy-unit-scale=2",
   "offline-legacy-pm=1", "offline-legacy-validate=1", "offline-legacy-transfer=1",
-  "offline-legacy-phase=4", "offline-key-events=1",
+  "offline-legacy-cpu-present=1", "offline-legacy-phase=4", "offline-key-events=1",
   "aks=1", "aks-sls=3",
   "offline-hid-input=1", "offline-hid-home=1",
   "touch=4", "touch-hid=1", "touch-fw=0",
@@ -399,7 +401,7 @@ unixnu = "../UniXNU"
   "smp=1", "dpu-scanout=0",
   "gpu-power=9", "gpu-metal=1", "gpu-dcvs=1", "gpu-dcvs-min=5", "gpu-dcvs-boost-ms=1200",
   "thermal=1", "thermal-level=1",
-  "fb-gpu=1", "fb-bgra=1", "no-lc=1", "gpu-addon=1",
+  "fb-gpu=1", "fb-bgra=1", "fb-half=2", "no-lc=1", "gpu-addon=1",
   # LOGCHAN: persistent SHLOG001 v5 UFS log + vc-text on-screen console fallback.
   "ci-mps=0", "log=1", "vc-text=1",
   "usb=1", "adsp=2", "battery=1", "audio=5", "wifi=5",
