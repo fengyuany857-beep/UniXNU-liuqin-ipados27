@@ -379,7 +379,7 @@ unixnu = "../UniXNU"
 ["os_overrides"."macos-27.3-26C5035r"."payload"]
 # [sheng] timeout 1, 256 MiB boot image budget for the macOS kernel collection + Data seed + GPU addon.
 "title" = "macOS 27.3 (liuqin)"
-"timeout" = 1
+"timeout" = 15
 "size_mib" = 256
 # [sheng] base macOS switches; [meng] liuqin additions kept from its iPadOS line
 # (gpu-dcvs trio, cpufreq-l3, battery, board-clock, ca-free-wakeup, armcpu-edge);
