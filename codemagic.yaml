@@ -793,12 +793,13 @@ workflows:
           rm -rf "$OUT"
           mkdir -p "$OUT"
           cp "$REPORT" "$OUT/userdata-root.json"
-          python3 - "$IMAGE" "$OUT" <<'PY'
+          PYTHONPATH="../device/tools" python3 - "$IMAGE" "$OUT" <<'PY'
           import hashlib
           import struct
           import sys
           import zipfile
           from pathlib import Path
+          from img2simg import MAX_BYTES
 
           image, target = map(Path, sys.argv[1:])
           # Android sparse v1. Each part covers the full logical image, skipping
@@ -808,7 +809,10 @@ workflows:
           RAW, FILL, DONT_CARE = 0xCAC1, 0xCAC2, 0xCAC3
           block = 4096
           mib = 1 << 20
-          part_size = 1800 * mib  # Leave room for sparse and ZIP headers below 2 GB.
+          # Budget for two skips, one RAW header per MiB and the single-entry ZIP.
+          zip_overhead = 1024
+          available = MAX_BYTES - zip_overhead - header.size - 2 * chunk.size
+          part_size = (available // (mib + chunk.size)) * mib
           size = image.stat().st_size
           if not size or size % mib:
               raise ValueError(f"Expected a nonempty MiB-aligned userdata image, got {size} bytes")
@@ -841,7 +845,7 @@ workflows:
                           for data in encode_part(source, start, min(start + part_size, size)):
                               part.write(data)
                               digest.update(data)
-                  if output.stat().st_size >= 2_000_000_000:
+                  if output.stat().st_size >= MAX_BYTES:
                       raise ValueError(f"Oversized sparse archive: {output.name}")
                   print(f"{digest.hexdigest()}  {name}", file=sums)
                   print(f"{output.name}: {output.stat().st_size} bytes")

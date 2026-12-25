@@ -11,7 +11,7 @@ CHUNK = struct.Struct("<2H2I")
 RAW = 0xCAC1
 DONT_CARE = 0xCAC3
 BLOCK = 4096
-MAX_BYTES = 1_800_000_000
+MAX_BYTES = 700_000_000  # Keep complete parts below liuqin's 805306368-byte fastboot limit.
 PREFIX = "userdata-root.sparse."
 
 
