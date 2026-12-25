@@ -783,36 +783,70 @@ workflows:
           set -e
           rm -rf "$WORK/UniXNU/out/ipsw" "$WORK/UniXNU/out/feeds"
           df -h "$HOME"
-      - name: Split and package chunks
+      - name: Encode and package Android sparse userdata parts
         script: |
           set -eo pipefail
           cd "$WORK/UniXNU"
           IMAGE=$(find out/liuqin -path '*/userdata/userdata-root.img' | head -1)
           REPORT=$(dirname "$IMAGE")/userdata-root.json
-          DIR=$(dirname "$IMAGE")
           OUT="$CM_BUILD_DIR/cm-artifacts/userdata"
           rm -rf "$OUT"
           mkdir -p "$OUT"
-          split -b 1900m -d -a 2 "$IMAGE" "$DIR/chunk-"
-          rm -f "$IMAGE"
-          (cd "$DIR" && shopt -s nullglob && shasum -a 256 chunk-* > SHA256SUMS.txt)
           cp "$REPORT" "$OUT/userdata-root.json"
-          cp "$DIR/SHA256SUMS.txt" "$OUT/SHA256SUMS.txt"
-          # Codemagic exposes *.zip patterns as separate artifacts; store each
-          # chunk as a real uncompressed zip instead of one giant artifacts.zip.
-          python3 - "$DIR" "$OUT" <<'PY'
+          python3 - "$IMAGE" "$OUT" <<'PY'
+          import hashlib
+          import struct
           import sys
           import zipfile
           from pathlib import Path
 
-          source, target = Path(sys.argv[1]), Path(sys.argv[2])
-          for chunk in sorted(source.glob("chunk-*")):
-              output = target / (chunk.name + ".zip")
-              with zipfile.ZipFile(output, "w", zipfile.ZIP_STORED, allowZip64=True) as archive:
-                  archive.write(chunk, chunk.name)
-              chunk.unlink()
-              print(f"{output.name}: {output.stat().st_size} bytes")
+          image, target = map(Path, sys.argv[1:])
+          # Android sparse v1. Each part covers the full logical image, skipping
+          # other parts with DONT_CARE. Explicit FILLs clear zeroes on used media.
+          header = struct.Struct("<I4H4I")
+          chunk = struct.Struct("<2H2I")
+          RAW, FILL, DONT_CARE = 0xCAC1, 0xCAC2, 0xCAC3
+          block = 4096
+          mib = 1 << 20
+          part_size = 1800 * mib  # Leave room for sparse and ZIP headers below 2 GB.
+          size = image.stat().st_size
+          if not size or size % mib:
+              raise ValueError(f"Expected a nonempty MiB-aligned userdata image, got {size} bytes")
+          zeroes = bytes(mib)
+
+          def encode_part(source, start, end):
+              tail = size - end
+              count = (end - start) // mib + int(start > 0) + int(tail > 0)
+              yield header.pack(0xED26FF3A, 1, 0, header.size, chunk.size, block, size // block, count, 0)
+              if start:
+                  yield chunk.pack(DONT_CARE, 0, start // block, chunk.size)
+              for offset in range(start, end, mib):
+                  data = source.read(mib)
+                  if len(data) != mib:
+                      raise EOFError(f"Short read at byte {offset}")
+                  kind, payload = (FILL, bytes(4)) if data == zeroes else (RAW, data)
+                  yield chunk.pack(kind, 0, mib // block, chunk.size + len(payload))
+                  yield payload
+              if tail:
+                  yield chunk.pack(DONT_CARE, 0, tail // block, chunk.size)
+
+          # Codemagic publishes each ZIP separately. Hash the extracted .img bytes.
+          with image.open("rb") as source, (target / "SHA256SUMS.txt").open("w") as sums:
+              for index, start in enumerate(range(0, size, part_size)):
+                  name = f"userdata-root.sparse.{index:03d}.img"
+                  output = target / (name + ".zip")
+                  digest = hashlib.sha256()
+                  with zipfile.ZipFile(output, "w", zipfile.ZIP_STORED) as archive:
+                      with archive.open(name, "w") as part:
+                          for data in encode_part(source, start, min(start + part_size, size)):
+                              part.write(data)
+                              digest.update(data)
+                  if output.stat().st_size >= 2_000_000_000:
+                      raise ValueError(f"Oversized sparse archive: {output.name}")
+                  print(f"{digest.hexdigest()}  {name}", file=sums)
+                  print(f"{output.name}: {output.stat().st_size} bytes")
           PY
+          rm -f "$IMAGE"
           ls -lh "$OUT"
           cat "$OUT/SHA256SUMS.txt"
     artifacts:
