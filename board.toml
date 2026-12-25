@@ -414,7 +414,10 @@ unixnu = "../UniXNU"
   "board-clock=3", "timebase-hz=24000000", "vsync=120", "vsync-fixed=1",
   "ca-triple-buffer=1", "ca-free-wakeup=1",
   "armcpu-self-ipi=1", "armcpu-edge=1",
-  "data-persist=2", "data-reset=1",
+  # data-reset=1 removed for v7 (2026-12-26): v6 SHLOG shows silent hang right after
+  # Data disk start with rounds=1; in-kernel Data erase is suspect #1 and Data is
+  # already initialized. Erase stays available via the install entry below.
+  "data-persist=2",
 ]
 # [sheng] 26C5035r text fixups: keep 8-bit BGRA in QuartzCore under vmm-present=1 instead of
 # 'RGhA' half-float, clear the virtualized bit for Metal GPU cloning, App Store Data scan,
