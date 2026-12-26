@@ -89,7 +89,7 @@ workflows:
             mkdir -p "$(dirname "$DATA_SEED")"
             sudo python3 scripts/make-macos-data-seed.py \
               "$os_image" "$DATA_SEED" \
-              --gib 210 --skip-setup --user-stdin --auto-login \
+              --gib 180 --skip-setup --user-stdin --auto-login \
               <<< '{"name": "unixnu", "password": "'"${UNIXNU_LAB_PASSWORD:?Set UNIXNU_LAB_PASSWORD in Codemagic UI}"'"}'
             sudo chown "$(id -u)" "$DATA_SEED"
           fi
@@ -438,7 +438,7 @@ workflows:
             mkdir -p "$(dirname "$DATA_SEED")"
             sudo python3 scripts/make-macos-data-seed.py \
               "$os_image" "$DATA_SEED" \
-              --gib 210 --skip-setup --user-stdin --auto-login \
+              --gib 180 --skip-setup --user-stdin --auto-login \
               <<< '{"name": "unixnu", "password": "'"${UNIXNU_LAB_PASSWORD:?Set UNIXNU_LAB_PASSWORD in Codemagic UI}"'"}'
             sudo chown "$(id -u)" "$DATA_SEED"
           fi

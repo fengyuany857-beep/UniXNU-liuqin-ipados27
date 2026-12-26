@@ -72,6 +72,23 @@ extern volatile uint64_t armcpu_ipi_interrupts __attribute__((weak_import));
 extern volatile uint32_t armcpu_gic_boot[8] __attribute__((weak_import));
 extern volatile uint32_t armcpu_core_sgi[8] __attribute__((weak_import));
 extern char native_cpufreq_row[120] __attribute__((weak_import));
+/* Data disk (RamBlock) and its persistent store (E-003 diagnostics). */
+extern volatile uint32_t native_ram_block_ready __attribute__((weak_import));
+extern volatile uint32_t native_ram_block_sparse __attribute__((weak_import));
+extern volatile uint64_t native_ram_block_reads __attribute__((weak_import));
+extern volatile uint64_t native_ram_block_writes __attribute__((weak_import));
+extern volatile uint64_t native_ram_block_failures __attribute__((weak_import));
+extern volatile uint32_t native_data_persist_state __attribute__((weak_import));
+extern volatile uint32_t native_data_persist_header __attribute__((weak_import));
+extern volatile uint64_t native_data_persist_pages __attribute__((weak_import));
+extern volatile uint64_t native_data_persist_writes __attribute__((weak_import));
+extern volatile uint64_t native_data_persist_syncs __attribute__((weak_import));
+extern volatile uint64_t native_data_persist_errors __attribute__((weak_import));
+extern volatile uint64_t native_data_io_reads __attribute__((weak_import));
+extern volatile uint64_t native_data_io_writes __attribute__((weak_import));
+extern volatile uint64_t native_ufs_store_rd_ops __attribute__((weak_import));
+extern volatile uint64_t native_ufs_store_wr_ops __attribute__((weak_import));
+extern volatile uint64_t native_ufs_store_sync_ops __attribute__((weak_import));
 extern volatile uint32_t native_touch_stage_done __attribute__((weak_import));
 extern volatile uint32_t native_touch_frames __attribute__((weak_import));
 extern volatile uint32_t native_touch_diag[8] __attribute__((weak_import));
@@ -320,6 +337,32 @@ static size_t compose_slot(char *out, size_t cap, uint32_t slot, unsigned now, c
                  native_legacy_direct[3], native_legacy_direct[4], native_legacy_direct[7],
                  native_legacy_direct[8], native_legacy_direct[9], native_legacy_direct[12],
                  native_legacy_direct[13]);
+        at = put_line(out, at, cap, row);
+    }
+
+    /* E-003: Data disk and persistent store health. persist state: 0 none,
+     * 1 blank store, 2 resumed rw, 3 fresh, 4 refused/failed, 6 read-only kept,
+     * 7 foreign seed kept. Store ops count UFS window commands (0 = never attached). */
+    if (&native_data_persist_state && &native_ram_block_failures) {
+        snprintf(row, sizeof row,
+                 "[data] ready=%u sparse=%u persist=%u hdr=%u pages=%llu rb(r=%llu w=%llu fail=%llu) "
+                 "io(r=%llu w=%llu) persist(w=%llu sync=%llu err=%llu) store(rd=%llu wr=%llu sync=%llu)",
+                 &native_ram_block_ready ? native_ram_block_ready : 0u,
+                 &native_ram_block_sparse ? native_ram_block_sparse : 0u,
+                 native_data_persist_state,
+                 &native_data_persist_header ? native_data_persist_header : 0u,
+                 (unsigned long long)(&native_data_persist_pages ? native_data_persist_pages : 0ULL),
+                 (unsigned long long)(&native_ram_block_reads ? native_ram_block_reads : 0ULL),
+                 (unsigned long long)(&native_ram_block_writes ? native_ram_block_writes : 0ULL),
+                 (unsigned long long)native_ram_block_failures,
+                 (unsigned long long)(&native_data_io_reads ? native_data_io_reads : 0ULL),
+                 (unsigned long long)(&native_data_io_writes ? native_data_io_writes : 0ULL),
+                 (unsigned long long)(&native_data_persist_writes ? native_data_persist_writes : 0ULL),
+                 (unsigned long long)(&native_data_persist_syncs ? native_data_persist_syncs : 0ULL),
+                 (unsigned long long)(&native_data_persist_errors ? native_data_persist_errors : 0ULL),
+                 (unsigned long long)(&native_ufs_store_rd_ops ? native_ufs_store_rd_ops : 0ULL),
+                 (unsigned long long)(&native_ufs_store_wr_ops ? native_ufs_store_wr_ops : 0ULL),
+                 (unsigned long long)(&native_ufs_store_sync_ops ? native_ufs_store_sync_ops : 0ULL));
         at = put_line(out, at, cap, row);
     }
 

@@ -1765,6 +1765,9 @@ extern "C" int native_ufs_store_open (uint64_t blocks, uint64_t *firstLba, const
     const uint64_t reserve = reserveBlocks ();
     if (!blocks || reserve >= partition || blocks > partition - reserve) reason = "size";
     else if (partition - blocks - reserve < imageBlocks + 1024) reason = "overlaps the root image";
+    if (*reason) IOLog ("NativeUfs: store %llu blocks refused (%s): partition=%llu image=%llu reserve=%llu",
+                        (unsigned long long)blocks, reason, (unsigned long long)partition,
+                        (unsigned long long)imageBlocks, (unsigned long long)reserve);
     else {
       // The reserve at the end of the partition belongs to the diagnostic log (its last 32 MiB, with the export region below them);
       // the store ends just below it.
