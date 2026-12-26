@@ -15,6 +15,7 @@ workflows:
         OS_PROFILE: macos-27
         OS_BUILD: 26C5035r
         DATA_SEED: build/liuqin-macos-data-190.dbr
+        DATA_VOLUME_UUID: "518CC843-73EB-4212-A926-84ADA1CF5602"
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_INSTALL_CLEANUP: "1"
         HOMEBREW_NO_ENV_HINTS: "1"
@@ -71,9 +72,11 @@ workflows:
           cd "$WORK/UniXNU"
           mkdir -p "$HOME/cm-cache"
           if [ -f "$HOME/cm-cache/liuqin-macos-data-190.dbr" ]; then
-            mkdir -p build
-            cp "$HOME/cm-cache/liuqin-macos-data-190.dbr" "$DATA_SEED"
-            cp "$HOME/cm-cache/liuqin-macos-data-190.dbr.json" "$DATA_SEED.json" || true
+            if [ -z "${DATA_VOLUME_UUID:-}" ] || grep -qi "${DATA_VOLUME_UUID}" "$HOME/cm-cache/liuqin-macos-data-190.dbr.json" 2>/dev/null; then
+              mkdir -p build
+              cp "$HOME/cm-cache/liuqin-macos-data-190.dbr" "$DATA_SEED"
+              cp "$HOME/cm-cache/liuqin-macos-data-190.dbr.json" "$DATA_SEED.json" || true
+            fi
           fi
           if [ ! -f "$DATA_SEED" ]; then
             os_image=$(./unixnu ipsw fetch OS --os "$OS_PROFILE" | tail -1)
@@ -87,9 +90,14 @@ workflows:
                 ;;
             esac
             mkdir -p "$(dirname "$DATA_SEED")"
+            UUID_ARGS=()
+            if [ -n "${DATA_VOLUME_UUID:-}" ]; then
+              UUID_ARGS=(--volume-uuid "$DATA_VOLUME_UUID")
+            fi
             sudo python3 scripts/make-macos-data-seed.py \
               "$os_image" "$DATA_SEED" \
               --gib 190 --skip-setup --user-stdin --auto-login \
+              "${UUID_ARGS[@]}" \
               <<< '{"name": "unixnu", "password": "'"${UNIXNU_LAB_PASSWORD:?Set UNIXNU_LAB_PASSWORD in Codemagic UI}"'"}'
             sudo chown "$(id -u)" "$DATA_SEED"
           fi
@@ -210,6 +218,7 @@ workflows:
         OS_PROFILE: macos-27
         OS_BUILD: 26C5035r
         DATA_SEED: build/liuqin-macos-data-190.dbr
+        DATA_VOLUME_UUID: "518CC843-73EB-4212-A926-84ADA1CF5602"
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_INSTALL_CLEANUP: "1"
         HOMEBREW_NO_ENV_HINTS: "1"
@@ -420,9 +429,11 @@ workflows:
           mkdir -p "$HOME/cm-cache"
           # Codemagic cache restore equivalent: reuse the cached seed so the Data UUID stays stable.
           if [ -f "$HOME/cm-cache/liuqin-macos-data-190.dbr" ]; then
-            mkdir -p build
-            cp "$HOME/cm-cache/liuqin-macos-data-190.dbr" "$DATA_SEED"
-            cp "$HOME/cm-cache/liuqin-macos-data-190.dbr.json" "$DATA_SEED.json" || true
+            if [ -z "${DATA_VOLUME_UUID:-}" ] || grep -qi "${DATA_VOLUME_UUID}" "$HOME/cm-cache/liuqin-macos-data-190.dbr.json" 2>/dev/null; then
+              mkdir -p build
+              cp "$HOME/cm-cache/liuqin-macos-data-190.dbr" "$DATA_SEED"
+              cp "$HOME/cm-cache/liuqin-macos-data-190.dbr.json" "$DATA_SEED.json" || true
+            fi
           fi
           if [ ! -f "$DATA_SEED" ]; then
             os_image=$(./unixnu ipsw fetch OS --os "$OS_PROFILE" | tail -1)
@@ -436,9 +447,14 @@ workflows:
                 ;;
             esac
             mkdir -p "$(dirname "$DATA_SEED")"
+            UUID_ARGS=()
+            if [ -n "${DATA_VOLUME_UUID:-}" ]; then
+              UUID_ARGS=(--volume-uuid "$DATA_VOLUME_UUID")
+            fi
             sudo python3 scripts/make-macos-data-seed.py \
               "$os_image" "$DATA_SEED" \
               --gib 190 --skip-setup --user-stdin --auto-login \
+              "${UUID_ARGS[@]}" \
               <<< '{"name": "unixnu", "password": "'"${UNIXNU_LAB_PASSWORD:?Set UNIXNU_LAB_PASSWORD in Codemagic UI}"'"}'
             sudo chown "$(id -u)" "$DATA_SEED"
           fi
