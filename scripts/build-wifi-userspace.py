@@ -127,12 +127,15 @@ def main():
         '  /usr/bin/mdutil -a -i off >/dev/null 2>&1 || true\n'
         '  (/bin/sleep 45; /usr/bin/mdutil -i off /System/Volumes/Data >/dev/null 2>&1; /usr/bin/mdutil -a -i off >/dev/null 2>&1) &\n'
         'fi\n'
-        # One-time icon cache purge so CPU-rendered iconservicesagent rebuilds clean System Settings & Dock icons
-        'if [ ! -f /private/var/db/.liuqin-iconcache-e011-v1 ]; then\n'
-        '  /bin/rm -rf /Library/Caches/com.apple.iconservices.store/* 2>/dev/null || true\n'
-        '  /bin/rm -rf /private/var/folders/*/*/C/com.apple.iconservices* /private/var/folders/*/*/C/com.apple.dock.iconcache 2>/dev/null || true\n'
-        '  /usr/bin/killall iconservicesagent iconservicesd >/dev/null 2>&1 || true\n'
-        '  /usr/bin/touch /private/var/db/.liuqin-iconcache-e011-v1 2>/dev/null || true\n'
+        # One-time E-012 icon data purge (only .isdata files, never removing com.apple.iconservices dir)
+        'if [ ! -f /private/var/db/.liuqin-iconcache-e012-v1 ]; then\n'
+        '  /usr/bin/find /Library/Caches/com.apple.iconservices.store -maxdepth 1 -name \'*.isdata\' -delete 2>/dev/null || true\n'
+        '  /usr/bin/touch /private/var/db/.liuqin-iconcache-e012-v1 2>/dev/null || true\n'
+        'fi\n'
+        # Disable SecureToken tag on unixnu so standard `passwd` works without hardware SEP (UniXNU 68ce043a)
+        'if ! /usr/bin/dscl . -read /Users/unixnu AuthenticationAuthority 2>/dev/null | /usr/bin/grep -Fq "DisabledTags;SecureToken"; then\n'
+        '  /usr/bin/dscl . -append /Users/unixnu AuthenticationAuthority ";DisabledTags;SecureToken" >/dev/null 2>&1 || true\n'
+        '  /bin/rm -f /var/db/dslocal/nodes/Default/users/secureaccesstoken.plist 2>/dev/null || true\n'
         'fi\n'
         # Install handy liuqin CLI tools in /usr/local/bin
         '/bin/mkdir -p /usr/local/bin\n'
@@ -213,14 +216,45 @@ def main():
     ssh_plist = out / "daemons" / (ssh_label + ".plist")
     ssh_plist.write_bytes(plistlib.dumps(ssh_job))
 
-    # Power-button screen-sleep watcher: blanks WindowServer (0 FPS) when kernel enters true-black screen_off=1.
+    # Bidirectional screen-sleep coordinator:
+    # 1) Power button / Hall lid -> kernel sets screen_off=1 -> blank WindowServer (0 FPS) via pmset displaysleepnow.
+    # 2) Natural idle display sleep ("自然熄屏") -> powerd releases "Prevent sleep while display is on" -> set
+    #    kern.liuqin_screen_off=1 so KTZ8866 BL_EN turns completely OFF (zero-photon Android black) + lock touch.
     power_label = "org.unixnu.liuqin.power"
     power_script = (
         'prev=0\n'
+        'seen_on=0\n'
+        'grace=0\n'
+        'idle_miss=0\n'
         'while /bin/sleep 1; do\n'
         '  cur=$(/usr/sbin/sysctl -n kern.liuqin_screen_off 2>/dev/null) || continue\n'
-        '  if [ "$cur" = "1" ] && [ "$prev" != "1" ]; then\n'
-        '    /usr/bin/pmset displaysleepnow >/dev/null 2>&1 || true\n'
+        '  if [ "$cur" = "1" ]; then\n'
+        '    idle_miss=0\n'
+        '    if [ "$prev" != "1" ]; then\n'
+        '      /usr/bin/pmset displaysleepnow >/dev/null 2>&1 || true\n'
+        '    fi\n'
+        '  else\n'
+        '    if [ "$prev" = "1" ]; then\n'
+        '      grace=6\n'
+        '      idle_miss=0\n'
+        '      (/usr/bin/caffeinate -u -t 2 >/dev/null 2>&1 || true) &\n'
+        '    fi\n'
+        '    if /usr/bin/pmset -g assertions 2>/dev/null | /usr/bin/grep -Fq "Prevent sleep while display is on"; then\n'
+        '      seen_on=1\n'
+        '      idle_miss=0\n'
+        '      [ "$grace" -gt 0 ] && grace=$((grace - 1))\n'
+        '    elif [ "$seen_on" -eq 1 ]; then\n'
+        '      if [ "$grace" -gt 0 ]; then\n'
+        '        grace=$((grace - 1))\n'
+        '      else\n'
+        '        idle_miss=$((idle_miss + 1))\n'
+        '        if [ "$idle_miss" -ge 2 ]; then\n'
+        '          /usr/sbin/sysctl -w kern.liuqin_screen_off=1 >/dev/null 2>&1 || true\n'
+        '          cur=1\n'
+        '          idle_miss=0\n'
+        '        fi\n'
+        '      fi\n'
+        '    fi\n'
         '  fi\n'
         '  prev="$cur"\n'
         'done\n'
