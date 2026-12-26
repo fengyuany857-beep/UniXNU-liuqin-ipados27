@@ -357,7 +357,7 @@ workflows:
         script: |
           set -e
           trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
-          brew install llvm lld mtools dtc nasm glslang bison shaderc spirv-tools blacktop/tap/ipsw unifdef ninja
+          brew install llvm lld mtools dtc nasm glslang bison shaderc spirv-tools blacktop/tap/ipsw unifdef ninja make
           TOOL_PATH=""
           for t in llvm lld bison unifdef; do
             TOOL_PATH="$(brew --prefix "$t")/bin:$TOOL_PATH"
@@ -572,12 +572,16 @@ workflows:
         script: |
           set -e
           trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          # VfrCompile uses GNU Make grouped targets for the generated lexer and parser.
+          export PATH="$(brew --prefix make)/libexec/gnubin:$PATH"
+          make --version
           cd "$WORK/UniXNU"
           ./unixnu build package -D ../device --os "$OS_PROFILE"
       - name: Build liuqinPkg UEFI firmware (SILICIUM_UEFI.fd)
         script: |
           set -e
           trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
+          export PATH="$(brew --prefix make)/libexec/gnubin:$PATH"
           cd "$WORK/UniXNU"
           ./unixnu build firmware -D ../device --os "$OS_PROFILE" --uefi ../uefi-sheng
       - name: Build NativeMetal GPU addon runtime & payload.img
