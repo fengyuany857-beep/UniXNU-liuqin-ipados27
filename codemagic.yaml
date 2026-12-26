@@ -681,9 +681,6 @@ workflows:
       - cm-artifacts/boot.img
       - cm-artifacts/build-kernel.log
       - cm-artifacts/out-logs/*
-    triggers:
-      push:
-        - branch_patterns: [main, xkiro/*]
   liuqin-macos-userdata:
     name: liuqin macOS 27.3 userdata image
     instance_type: mac_mini_m2
