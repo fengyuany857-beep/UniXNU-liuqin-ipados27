@@ -406,7 +406,7 @@ unixnu = "../UniXNU"
   # macOS Wi-Fi: en0 is ShengEthernet (IOEthernetController of the original IONetworkingFamily), which carries
   # WifiNet's frames and carries the radio's address from /chosen/mac-address-wifi0. ethernet=1 starts it with
   # the late probes (sheng precedent); awdl=0 (absent) keeps awdl0 off.
-  "ethernet=1",
+  "ethernet=1", "wifi-hw-csum=0",
   "bluetooth=1",
   "board-clock=3", "timebase-hz=24000000", "vsync=120", "vsync-fixed=1",
   "ca-triple-buffer=1", "ca-free-wakeup=1",
