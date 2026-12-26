@@ -335,6 +335,253 @@ if 'directBootStride' not in nld_text:
     for old_s, new_s in replacements:
         require(old_s in nld_text, f'NativeLegacyDisplay.cpp DPU patch target missing: {old_s[:60]}')
         nld_text = nld_text.replace(old_s, new_s, 1)
+
+# E-010: configurable display rotation (boot-arg fb-rot=0|1|2|3, default 1 = 2880x1800 landscape on macOS
+# portrait panels). Passes rot in bits 8..9 of NGPSwap.format for GPU-accelerated fb-gpu=1 scanout and
+# implements rotated CPU fallback for both BGRA and RGBA16F surfaces with write-combining GOP mapping.
+if 'nativeLegacyFbRotation' not in nld_text:
+    rot_replacements = [
+        (
+            '    return true;\n'
+            '}\n'
+            '#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS',
+            '    return true;\n'
+            '}\n'
+            'static unsigned nativeLegacyFbRotation(const PE_Video &video) {\n'
+            '    (void)video;\n'
+            '    static int cached=-1;\n'
+            '    if(cached<0) {\n'
+            '        unsigned rot=0;\n'
+            '        if(PE_parse_boot_argn("fb-rot",&rot,sizeof(rot))) {\n'
+            '            cached=(int)(rot&3u);\n'
+            '        } else {\n'
+            '#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS\n'
+            '            cached=(video.v_width<video.v_height)?1:0;\n'
+            '#else\n'
+            '            cached=0;\n'
+            '#endif\n'
+            '        }\n'
+            '    }\n'
+            '    return (unsigned)cached;\n'
+            '}\n'
+            'static bool copyBgraRotated(volatile void *dst,uint64_t dstLength,uint64_t dstStride,const void *src,uint64_t srcLength,\n'
+            '                            uint64_t srcStride,uint32_t width,uint32_t height,unsigned rot) {\n'
+            '    const bool quarter=(rot==1u || rot==3u);\n'
+            '    const uint32_t physW=quarter?height:width,physH=quarter?width:height;\n'
+            '    if(!width || !height || !physW || !physH || srcStride<uint64_t(width)*4 || dstStride<uint64_t(physW)*4 ||\n'
+            '       srcStride*(height-1)+uint64_t(width)*4>srcLength || dstStride*(physH-1)+uint64_t(physW)*4>dstLength)return false;\n'
+            '    const auto *sBase=static_cast<const uint8_t *>(src);\n'
+            '    auto *dBase=static_cast<volatile uint8_t *>(dst);\n'
+            '    if(rot==1u) {\n'
+            '        for(uint32_t y0=0;y0<height;y0+=8) {\n'
+            '            const uint32_t yEnd=(y0+8<height)?(y0+8):height;\n'
+            '            for(uint32_t x0=0;x0<width;x0+=8) {\n'
+            '                const uint32_t xEnd=(x0+8<width)?(x0+8):width;\n'
+            '                for(uint32_t y=y0;y<yEnd;++y) {\n'
+            '                    const auto *sRow=reinterpret_cast<const uint32_t *>(sBase+uint64_t(y)*srcStride);\n'
+            '                    const uint32_t dx=physW-1u-y;\n'
+            '                    for(uint32_t x=x0;x<xEnd;++x) {\n'
+            '                        reinterpret_cast<volatile uint32_t *>(dBase+uint64_t(x)*dstStride)[dx]=sRow[x]|0xff000000u;\n'
+            '                    }\n'
+            '                }\n'
+            '            }\n'
+            '        }\n'
+            '        return true;\n'
+            '    }\n'
+            '    if(rot==3u) {\n'
+            '        for(uint32_t y0=0;y0<height;y0+=8) {\n'
+            '            const uint32_t yEnd=(y0+8<height)?(y0+8):height;\n'
+            '            for(uint32_t x0=0;x0<width;x0+=8) {\n'
+            '                const uint32_t xEnd=(x0+8<width)?(x0+8):width;\n'
+            '                for(uint32_t y=y0;y<yEnd;++y) {\n'
+            '                    const auto *sRow=reinterpret_cast<const uint32_t *>(sBase+uint64_t(y)*srcStride);\n'
+            '                    for(uint32_t x=x0;x<xEnd;++x) {\n'
+            '                        const uint32_t dy=physH-1u-x;\n'
+            '                        reinterpret_cast<volatile uint32_t *>(dBase+uint64_t(dy)*dstStride)[y]=sRow[x]|0xff000000u;\n'
+            '                    }\n'
+            '                }\n'
+            '            }\n'
+            '        }\n'
+            '        return true;\n'
+            '    }\n'
+            '    if(rot==2u) {\n'
+            '        for(uint32_t y=0;y<height;++y) {\n'
+            '            const auto *sRow=reinterpret_cast<const uint32_t *>(sBase+uint64_t(y)*srcStride);\n'
+            '            auto *dRow=reinterpret_cast<volatile uint32_t *>(dBase+uint64_t(physH-1u-y)*dstStride);\n'
+            '            for(uint32_t x=0;x<width;++x)dRow[physW-1u-x]=sRow[x]|0xff000000u;\n'
+            '        }\n'
+            '        return true;\n'
+            '    }\n'
+            '    return false;\n'
+            '}\n'
+            'static bool convertHalfRotated(volatile void *dst,uint64_t dstLength,uint64_t dstStride,const void *src,uint64_t srcLength,\n'
+            '                               uint64_t srcStride,uint32_t width,uint32_t height,unsigned rot) {\n'
+            '    const uint8_t *table=halfTable();\n'
+            '    const bool quarter=(rot==1u || rot==3u);\n'
+            '    const uint32_t physW=quarter?height:width,physH=quarter?width:height;\n'
+            '    if(!table || !width || !height || !physW || !physH || srcStride<uint64_t(width)*8 || dstStride<uint64_t(physW)*4 ||\n'
+            '       srcStride*(height-1)+uint64_t(width)*8>srcLength || dstStride*(physH-1)+uint64_t(physW)*4>dstLength)return false;\n'
+            '    const auto *sBase=static_cast<const uint8_t *>(src);\n'
+            '    auto *dBase=static_cast<volatile uint8_t *>(dst);\n'
+            '    for(uint32_t y=0;y<height;++y) {\n'
+            '        const auto *in=reinterpret_cast<const uint64_t *>(sBase+uint64_t(y)*srcStride);\n'
+            '        for(uint32_t x=0;x<width;++x) {\n'
+            '            const uint64_t p=in[x];\n'
+            '            const uint32_t r=uint32_t(p)&0xffff,g=uint32_t(p>>16)&0xffff,b=uint32_t(p>>32)&0xffff;\n'
+            '            const uint32_t rv=(r&0x8000)?0:table[r],gv=(g&0x8000)?0:table[g],bv=(b&0x8000)?0:table[b];\n'
+            '            const uint32_t px=0xff000000u|(rv<<16)|(gv<<8)|bv;\n'
+            '            const uint32_t dx=(rot==1u)?(physW-1u-y):((rot==2u)?(physW-1u-x):y);\n'
+            '            const uint32_t dy=(rot==1u)?x:((rot==2u)?(physH-1u-y):(physH-1u-x));\n'
+            '            reinterpret_cast<volatile uint32_t *>(dBase+uint64_t(dy)*dstStride)[dx]=px;\n'
+            '        }\n'
+            '    }\n'
+            '    return true;\n'
+            '}\n'
+            '#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS',
+        ),
+        (
+            '            PE_Video blank={};\n'
+            '            uint32_t bw=0,bh=0;getDisplayDimensions(&bw,&bh);\n'
+            '            uint64_t blankLength=(uint64_t)bw*bh*4;\n'
+            '            if(PE_current_console(&blank) || blank.v_baseAddr!=bootMapping->getPhysicalAddress() ||\n'
+            '               blank.v_width!=bw || blank.v_height!=bh || blank.v_depth!=32 || blank.v_rotate ||\n'
+            '               !native_legacy_surface_bounds(bw,bh,blank.v_rowBytes,bootMapping->getLength(),bootMapping->getLength())) {\n'
+            '                native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;\n'
+            '            }\n'
+            '            if(!native_legacy_prepare_scanout()) {native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}\n'
+            '            directToBoot();\n'
+            '            if(!native_legacy_fill_pixels(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),\n'
+            '                bootMapping->getLength(),blank.v_rowBytes,bw,bh,0xff000000U)) {',
+            '            PE_Video blank={};\n'
+            '            uint32_t bw=0,bh=0;getDisplayDimensions(&bw,&bh);\n'
+            '            uint64_t blankLength=(uint64_t)bw*bh*4;\n'
+            '            if(PE_current_console(&blank)) {native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}\n'
+            '            const unsigned bRot=nativeLegacyFbRotation(blank);\n'
+            '            const bool bQuarter=(bRot==1u || bRot==3u);\n'
+            '            const uint32_t pbw=bQuarter?bh:bw,pbh=bQuarter?bw:bh;\n'
+            '            if(blank.v_baseAddr!=bootMapping->getPhysicalAddress() ||\n'
+            '               blank.v_width!=pbw || blank.v_height!=pbh || blank.v_depth!=32 || blank.v_rotate ||\n'
+            '               !native_legacy_surface_bounds(pbw,pbh,blank.v_rowBytes,bootMapping->getLength(),bootMapping->getLength())) {\n'
+            '                native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;\n'
+            '            }\n'
+            '            if(!native_legacy_prepare_scanout()) {native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}\n'
+            '            directToBoot();\n'
+            '            if(!native_legacy_fill_pixels(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),\n'
+            '                bootMapping->getLength(),blank.v_rowBytes,pbw,pbh,0xff000000U)) {',
+        ),
+        (
+            '        if(!memory || !memory->metaCast("IOMemoryDescriptor") || !native_legacy_surface_bounds(width,height,sourceStride,allocation,memory->getLength()) ||\n'
+            '           native_legacy_surface_width(surface)<width || native_legacy_surface_height(surface)<height ||\n'
+            '           !nativeScanoutFormat(native_legacy_surface_format(surface),native_legacy_surface_planes(surface)) ||\n'
+            '           PE_current_console(&video) || video.v_baseAddr!=bootMapping->getPhysicalAddress() ||\n'
+            '           video.v_width!=width || video.v_height!=height || video.v_depth!=32 || video.v_rotate ||\n'
+            '           !native_legacy_surface_bounds(width,height,video.v_rowBytes,bootMapping->getLength(),bootMapping->getLength())) {\n'
+            '            native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;\n'
+            '        }',
+            '        if(PE_current_console(&video)) {native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;}\n'
+            '        const unsigned rot=nativeLegacyFbRotation(video);\n'
+            '        const bool quarter=(rot==1u || rot==3u);\n'
+            '        const uint32_t physW=quarter?height:width,physH=quarter?width:height;\n'
+            '        if(!memory || !memory->metaCast("IOMemoryDescriptor") || !native_legacy_surface_bounds(width,height,sourceStride,allocation,memory->getLength()) ||\n'
+            '           native_legacy_surface_width(surface)<width || native_legacy_surface_height(surface)<height ||\n'
+            '           !nativeScanoutFormat(native_legacy_surface_format(surface),native_legacy_surface_planes(surface)) ||\n'
+            '           video.v_baseAddr!=bootMapping->getPhysicalAddress() ||\n'
+            '           video.v_width!=physW || video.v_height!=physH || video.v_depth!=32 || video.v_rotate ||\n'
+            '           !native_legacy_surface_bounds(physW,physH,video.v_rowBytes,bootMapping->getLength(),bootMapping->getLength())) {\n'
+            '            native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;\n'
+            '        }',
+        ),
+        (
+            '        if(directOn && !half && !gpuBypass && latchRequest)stat(5);\n'
+            '        if(directOn && !half && !gpuBypass && !latchRequest) {',
+            '        if(directOn && !rot && !half && !gpuBypass && latchRequest)stat(5);\n'
+            '        if(directOn && !rot && !half && !gpuBypass && !latchRequest) {',
+        ),
+        (
+            '        if(!gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height,half?halfOfferFormat():NGP_BGRX8888)) {',
+            '        const uint32_t offerFmt=(half?halfOfferFormat():NGP_BGRX8888)|((rot&3u)<<8);\n'
+            '        if(!gpuBypass && native_legacy_gpu_offer(this,memory,sourceStride,width,height,offerFmt)) {',
+        ),
+        (
+            '            if(!convertHalfRows(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),bootMapping->getLength(),video.v_rowBytes,\n'
+            '                reinterpret_cast<const void *>(source->getVirtualAddress()),source->getLength(),sourceStride,width,height)) {',
+            '            const bool halfOk=rot\n'
+            '                ?convertHalfRotated(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),bootMapping->getLength(),video.v_rowBytes,\n'
+            '                    reinterpret_cast<const void *>(source->getVirtualAddress()),source->getLength(),sourceStride,width,height,rot)\n'
+            '                :convertHalfRows(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),bootMapping->getLength(),video.v_rowBytes,\n'
+            '                    reinterpret_cast<const void *>(source->getVirtualAddress()),source->getLength(),sourceStride,width,height);\n'
+            '            if(!halfOk) {',
+        ),
+        (
+            '        if(!native_legacy_copy_layout(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),\n'
+            '            bootMapping->getLength(),video.v_rowBytes,reinterpret_cast<const void *>(source->getVirtualAddress()),\n'
+            '            source->getLength(),sourceStride,width,height)) {\n'
+            '            OSSafeReleaseNULL(source);native_legacy_transfer_observed(kIOReturnBadArgument,request,0);return;\n'
+            '        }\n'
+            '        if(!native_legacy_prepare_scanout()) {\n'
+            '            OSSafeReleaseNULL(source);native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;\n'
+            '        }\n'
+            '        uint64_t copyStart;__asm__ volatile("isb\\n\\tmrs %0, cntpct_el0":"=r"(copyStart));',
+            '        if(rot) {\n'
+            '            if(!native_legacy_prepare_scanout()) {\n'
+            '                OSSafeReleaseNULL(source);native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;\n'
+            '            }\n'
+            '            uint64_t copyStart;__asm__ volatile("isb\\n\\tmrs %0, cntpct_el0":"=r"(copyStart));\n'
+            '            if(!copyBgraRotated(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),bootMapping->getLength(),video.v_rowBytes,\n'
+            '                reinterpret_cast<const void *>(source->getVirtualAddress()),source->getLength(),sourceStride,width,height,rot)) {\n'
+            '                OSSafeReleaseNULL(source);native_legacy_transfer_observed(kIOReturnBadArgument,request,0);return;\n'
+            '            }\n'
+            '            __asm__ volatile("dsb sy" ::: "memory");\n'
+            '            {uint64_t copyEnd;__asm__ volatile("isb\\n\\tmrs %0, cntpct_el0":"=r"(copyEnd));native_legacy_copy_timing_observed(copyEnd-copyStart,length);}\n'
+            '            shadowValid=false;OSSafeReleaseNULL(source);transferred=true;countFormat(8);\n'
+            '            native_legacy_transfer_observed(kIOReturnSuccess,request,length);\n'
+            '            finishTransfer(request);\n'
+            '            return;\n'
+            '        }\n'
+            '        if(!native_legacy_copy_layout(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),\n'
+            '            bootMapping->getLength(),video.v_rowBytes,reinterpret_cast<const void *>(source->getVirtualAddress()),\n'
+            '            source->getLength(),sourceStride,width,height)) {\n'
+            '            OSSafeReleaseNULL(source);native_legacy_transfer_observed(kIOReturnBadArgument,request,0);return;\n'
+            '        }\n'
+            '        if(!native_legacy_prepare_scanout()) {\n'
+            '            OSSafeReleaseNULL(source);native_legacy_transfer_observed(kIOReturnNotReady,request,0);return;\n'
+            '        }\n'
+            '        uint64_t copyStart;__asm__ volatile("isb\\n\\tmrs %0, cntpct_el0":"=r"(copyStart));',
+        ),
+        (
+            '        IOMemoryMap *mapping=provider->mapDeviceMemoryWithIndex(0,kIOMapInhibitCache);\n'
+            '        if(!mapping)return false;\n'
+            '        bool valid=mapping->getVirtualAddress() && mapping->getPhysicalAddress()==video.v_baseAddr &&\n'
+            '                   mapping->getLength()==video.v_rowBytes*video.v_height;\n'
+            '        if(valid) {\n'
+            '            installBootDimensions((uint32_t)video.v_width,(uint32_t)video.v_height);\n'
+            '            uint32_t width=0,height=0;getDisplayDimensions(&width,&height);\n'
+            '            valid=width==video.v_width && height==video.v_height;\n'
+            '            if(valid) {\n'
+            '                OSSafeReleaseNULL(bootMapping);bootMapping=mapping;mapping=nullptr;primary=video.v_display==1;\n'
+            '                valid=native_legacy_gop_mapping_observed(this,bootMapping,width,height);',
+            '        IOMemoryMap *mapping=provider->mapDeviceMemoryWithIndex(0,kIOMapWriteCombineCache);\n'
+            '        if(!mapping)mapping=provider->mapDeviceMemoryWithIndex(0,kIOMapInhibitCache);\n'
+            '        if(!mapping)return false;\n'
+            '        bool valid=mapping->getVirtualAddress() && mapping->getPhysicalAddress()==video.v_baseAddr &&\n'
+            '                   mapping->getLength()==video.v_rowBytes*video.v_height;\n'
+            '        if(valid) {\n'
+            '            const unsigned rot=nativeLegacyFbRotation(video);\n'
+            '            const bool quarter=(rot==1u || rot==3u);\n'
+            '            const uint32_t logW=quarter?(uint32_t)video.v_height:(uint32_t)video.v_width;\n'
+            '            const uint32_t logH=quarter?(uint32_t)video.v_width:(uint32_t)video.v_height;\n'
+            '            installBootDimensions(logW,logH);\n'
+            '            uint32_t width=0,height=0;getDisplayDimensions(&width,&height);\n'
+            '            valid=width==logW && height==logH;\n'
+            '            if(valid) {\n'
+            '                OSSafeReleaseNULL(bootMapping);bootMapping=mapping;mapping=nullptr;primary=video.v_display==1;\n'
+            '                valid=native_legacy_gop_mapping_observed(this,bootMapping,(uint32_t)video.v_width,(uint32_t)video.v_height);',
+        ),
+    ]
+    for old_s, new_s in rot_replacements:
+        require(nld_text.count(old_s) == 1, f'NativeLegacyDisplay.cpp rotate patch target missing or ambiguous: {old_s[:60]}')
+        nld_text = nld_text.replace(old_s, new_s, 1)
+
 if nld_text != original_nld:
     nld_path.write_text(nld_text)
 

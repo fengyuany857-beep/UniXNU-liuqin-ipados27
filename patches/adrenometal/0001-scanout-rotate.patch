@@ -1,0 +1,150 @@
+diff --git a/GpuScanoutPresenter.h b/GpuScanoutPresenter.h
+index 8c64a98..ee05c58 100644
+--- a/GpuScanoutPresenter.h
++++ b/GpuScanoutPresenter.h
+@@ -54,20 +54,25 @@ public:
+     // One frame: encodes the GPU copy, commits, waits for the GPU. Rows are copied as whole rows of width*4 bytes.
+     Result present(const Frame &frame) {
+         if (!ready()) return kBadScanout;
+-        if (frame.format == NGP_RGBA16F_LINEAR || frame.format == NGP_RGBA16F_ENCODED) return convert(frame);
+-        if (frame.format != NGP_BGRX8888) return kBadFrame;
++        const uint32_t rot = (frame.format >> 8) & 3u;
++        const uint32_t baseFmt = frame.format & 0xffu;
++        if (baseFmt == NGP_RGBA16F_LINEAR || baseFmt == NGP_RGBA16F_ENCODED) return convert(frame);
++        if (baseFmt != NGP_BGRX8888) return kBadFrame;
++        const bool quarter = (rot == 1u || rot == 3u);
++        const uint32_t expectW = quarter ? scanout_.height : scanout_.width;
++        const uint32_t expectH = quarter ? scanout_.width : scanout_.height;
+         const size_t page = (size_t)getpagesize(), row = (size_t)frame.width * 4;
+         if (!frame.base || ((uintptr_t)frame.base & (page - 1)) || !frame.bytes || (frame.bytes & (page - 1)) ||
+-            frame.width != scanout_.width || frame.height != scanout_.height || frame.stride < row ||
++            frame.width != expectW || frame.height != expectH || frame.stride < row ||
+             (size_t)frame.height > frame.bytes / frame.stride || frame.stride * (frame.height - 1) + row > frame.bytes) return kBadFrame;
+-        const uint32_t rows = gHalfRows.load(std::memory_order_relaxed) ? frame.height / 2 : frame.height;
++        const uint32_t rows = (!rot && gHalfRows.load(std::memory_order_relaxed)) ? frame.height / 2 : frame.height;
+         id<MTLBuffer> source = sourceFor(frame);
+         if (!source) return kNoResource;
+         if (!(frame.stride & 3) && !(scanout_.stride & 3) && pipeline(opaque_, opaqueFailed_, @"scanout_opaque")) {
+             id<MTLCommandBuffer> commands = [queue_ commandBuffer];
+             id<MTLComputeCommandEncoder> encoder = commands ? [commands computeCommandEncoder] : nil;
+             if (!encoder) return kNoResource;
+-            const uint32_t params[4] = {frame.width, rows, (uint32_t)(frame.stride / 4), (uint32_t)(scanout_.stride / 4)};
++            const uint32_t params[4] = {frame.width, rows, (uint32_t)(frame.stride / 4), (uint32_t)(scanout_.stride / 4) | (rot << 30)};
+             [encoder setComputePipelineState:opaque_];
+             [encoder setBuffer:source offset:0 atIndex:0];
+             [encoder setBuffer:target_ offset:0 atIndex:1];
+@@ -78,6 +83,7 @@ public:
+             [commands waitUntilCompleted];
+             return commands.status == MTLCommandBufferStatusCompleted ? kOk : kGpuFailed;
+         }
++        if (rot != 0u) return kNoResource;
+         id<MTLCommandBuffer> commands = [queue_ commandBuffer];
+         id<MTLBlitCommandEncoder> blit = commands ? [commands blitCommandEncoder] : nil;
+         if (!blit) return kNoResource;
+@@ -108,18 +114,23 @@ public:
+     }
+     // A half-float frame: one thread per pixel, 16 x 8 threads a group (the kernel skips threads past the edges).
+     Result convert(const Frame &frame) {
++        const uint32_t rot = (frame.format >> 8) & 3u;
++        const uint32_t baseFmt = frame.format & 0xffu;
++        const bool quarter = (rot == 1u || rot == 3u);
++        const uint32_t expectW = quarter ? scanout_.height : scanout_.width;
++        const uint32_t expectH = quarter ? scanout_.width : scanout_.height;
+         const size_t page = (size_t)getpagesize(), row = (size_t)frame.width * 8;
+         if (!frame.base || ((uintptr_t)frame.base & (page - 1)) || !frame.bytes || (frame.bytes & (page - 1)) ||
+-            frame.width != scanout_.width || frame.height != scanout_.height || frame.stride < row || (frame.stride & 3) ||
++            frame.width != expectW || frame.height != expectH || frame.stride < row || (frame.stride & 3) ||
+             (scanout_.stride & 3) || frame.stride * (frame.height - 1) + row > frame.bytes) return kBadFrame;
+-        const bool encoded = frame.format == NGP_RGBA16F_ENCODED;
++        const bool encoded = baseFmt == NGP_RGBA16F_ENCODED;
+         if (!pipeline(convert_, convertFailed_, @"scanout_convert") || !table(encoded)) return kNoResource;
+         id<MTLBuffer> source = sourceFor(frame);
+         if (!source) return kNoResource;
+         id<MTLCommandBuffer> commands = [queue_ commandBuffer];
+         id<MTLComputeCommandEncoder> encoder = commands ? [commands computeCommandEncoder] : nil;
+         if (!encoder) return kNoResource;
+-        const uint32_t params[4] = {frame.width, frame.height, (uint32_t)(frame.stride / 4), (uint32_t)(scanout_.stride / 4)};
++        const uint32_t params[4] = {frame.width, frame.height, (uint32_t)(frame.stride / 4), (uint32_t)(scanout_.stride / 4) | (rot << 30)};
+         [encoder setComputePipelineState:convert_];
+         [encoder setBuffer:source offset:0 atIndex:0];
+         [encoder setBuffer:target_ offset:0 atIndex:1];
+diff --git a/shaders/scanout_convert.ll b/shaders/scanout_convert.ll
+index 010993b..1cb79dc 100644
+--- a/shaders/scanout_convert.ll
++++ b/shaders/scanout_convert.ll
+@@ -17,7 +17,9 @@ entry:
+   %pss = getelementptr inbounds i32, ptr addrspace(2) %p, i64 2
+   %ss = load i32, ptr addrspace(2) %pss, align 8
+   %pds = getelementptr inbounds i32, ptr addrspace(2) %p, i64 3
+-  %ds = load i32, ptr addrspace(2) %pds, align 4
++  %dsraw = load i32, ptr addrspace(2) %pds, align 4
++  %rot = lshr i32 %dsraw, 30
++  %ds = and i32 %dsraw, 1073741823
+   %x = extractelement <2 x i32> %gid, i64 0
+   %y = extractelement <2 x i32> %gid, i64 1
+   %inx = icmp ult i32 %x, %w
+@@ -54,9 +56,24 @@ body:
+   %rg = or i32 %rs, %gs
+   %rgb = or i32 %rg, %bv
+   %px = or i32 %rgb, -16777216
++  %w1 = sub i32 %w, 1
++  %h1 = sub i32 %h, 1
++  %fx = sub i32 %w1, %x
++  %fy = sub i32 %h1, %y
++  %is1 = icmp eq i32 %rot, 1
++  %is2 = icmp eq i32 %rot, 2
++  %is3 = icmp eq i32 %rot, 3
++  %dx1 = select i1 %is1, i32 %fy, i32 %x
++  %dx2 = select i1 %is2, i32 %fx, i32 %dx1
++  %dx = select i1 %is3, i32 %y, i32 %dx2
++  %dy1 = select i1 %is1, i32 %x, i32 %y
++  %dy2 = select i1 %is2, i32 %fy, i32 %dy1
++  %dy = select i1 %is3, i32 %fx, i32 %dy2
++  %dx64 = zext i32 %dx to i64
++  %dy64 = zext i32 %dy to i64
+   %ds64 = zext i32 %ds to i64
+-  %drow = mul i64 %y64, %ds64
+-  %di = add i64 %drow, %x64
++  %drow = mul i64 %dy64, %ds64
++  %di = add i64 %drow, %dx64
+   %dp = getelementptr inbounds i32, ptr addrspace(1) %dst, i64 %di
+   store i32 %px, ptr addrspace(1) %dp, align 4
+   br label %done
+@@ -78,7 +95,9 @@ entry:
+   %pss = getelementptr inbounds i32, ptr addrspace(2) %p, i64 2
+   %ss = load i32, ptr addrspace(2) %pss, align 8
+   %pds = getelementptr inbounds i32, ptr addrspace(2) %p, i64 3
+-  %ds = load i32, ptr addrspace(2) %pds, align 4
++  %dsraw = load i32, ptr addrspace(2) %pds, align 4
++  %rot = lshr i32 %dsraw, 30
++  %ds = and i32 %dsraw, 1073741823
+   %x = extractelement <2 x i32> %gid, i64 0
+   %y = extractelement <2 x i32> %gid, i64 1
+   %inx = icmp ult i32 %x, %w
+@@ -95,9 +114,24 @@ body:
+   %sp = getelementptr inbounds i32, ptr addrspace(1) %src, i64 %si
+   %v = load i32, ptr addrspace(1) %sp, align 4
+   %px = or i32 %v, -16777216
++  %w1 = sub i32 %w, 1
++  %h1 = sub i32 %h, 1
++  %fx = sub i32 %w1, %x
++  %fy = sub i32 %h1, %y
++  %is1 = icmp eq i32 %rot, 1
++  %is2 = icmp eq i32 %rot, 2
++  %is3 = icmp eq i32 %rot, 3
++  %dx1 = select i1 %is1, i32 %fy, i32 %x
++  %dx2 = select i1 %is2, i32 %fx, i32 %dx1
++  %dx = select i1 %is3, i32 %y, i32 %dx2
++  %dy1 = select i1 %is1, i32 %x, i32 %y
++  %dy2 = select i1 %is2, i32 %fy, i32 %dy1
++  %dy = select i1 %is3, i32 %fx, i32 %dy2
++  %dx64 = zext i32 %dx to i64
++  %dy64 = zext i32 %dy to i64
+   %ds64 = zext i32 %ds to i64
+-  %drow = mul i64 %y64, %ds64
+-  %di = add i64 %drow, %x64
++  %drow = mul i64 %dy64, %ds64
++  %di = add i64 %drow, %dx64
+   %dp = getelementptr inbounds i32, ptr addrspace(1) %dst, i64 %di
+   store i32 %px, ptr addrspace(1) %dp, align 4
+   br label %done

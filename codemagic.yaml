@@ -47,6 +47,10 @@ workflows:
             echo "Applying $(basename "$patch")"
             git apply "$patch"
           done
+          for patch in ../device/patches/adrenometal/*.patch; do
+            echo "Applying AdrenoMetal $(basename "$patch")"
+            git -C drivers/AdrenoMetal apply "$patch"
+          done
           echo "WORK=$WORK" >> "$CM_ENV"
           echo "UNIXNU_DEVICE=$WORK/device" >> "$CM_ENV"
       - name: Install host tools
@@ -305,6 +309,10 @@ workflows:
             echo "Applying $(basename "$patch")"
             git apply "$patch"
           done
+          for patch in ../device/patches/adrenometal/*.patch; do
+            echo "Applying AdrenoMetal $(basename "$patch")"
+            git -C drivers/AdrenoMetal apply "$patch"
+          done
           echo "WORK=$WORK" >> "$CM_ENV"
           echo "UNIXNU_DEVICE=$WORK/device" >> "$CM_ENV"
           echo "UNIXNU_UEFI=$WORK/uefi-sheng" >> "$CM_ENV"
@@ -378,8 +386,13 @@ workflows:
           set -e
           trap 'rc=$?; set +e; bash "$WORK/collect-artifacts.sh"; if [ "$rc" -ne 0 ]; then echo "===== step failed (exit $rc); collecting failure logs =====" >&2; bash "$WORK/print-failure-logs.sh" >&2; fi; exit "$rc"' EXIT
           cd "$WORK/device"
-          HASH=$(shasum -a 256 patches/metal2vulkan*.patch patches/unixnu/0004-*.patch | shasum -a 256 | awk '{print $1}')
-          RUNTIME_CACHE_KEY="liuqin-macos27-runtime-v1-26C5035r-$HASH"
+          HASH=$(
+            {
+              shasum -a 256 patches/metal2vulkan*.patch patches/unixnu/0004-*.patch patches/adrenometal/*.patch scripts/build-wifi-userspace.py userspace/liuqin-wifi.c
+              printf '%s\0%s\0%s\0%s' "${UNIXNU_WIFI_JOIN:-}" "${UNIXNU_WIFI_SSID:-}" "${UNIXNU_WIFI_PSK:-}" "${UNIXNU_SSH_PUBKEY:-}" | shasum -a 256
+            } | shasum -a 256 | awk '{print $1}'
+          )
+          RUNTIME_CACHE_KEY="liuqin-macos27-runtime-v2-26C5035r-$HASH"
           RUNTIME_CACHE_DIR="$HOME/cm-cache/$RUNTIME_CACHE_KEY"
           echo "RUNTIME_CACHE_KEY=$RUNTIME_CACHE_KEY" >> "$CM_ENV"
           echo "RUNTIME_CACHE_DIR=$RUNTIME_CACHE_DIR" >> "$CM_ENV"
@@ -743,6 +756,10 @@ workflows:
           for patch in ../device/patches/unixnu/*.patch; do
             echo "Applying $(basename "$patch")"
             git apply "$patch"
+          done
+          for patch in ../device/patches/adrenometal/*.patch; do
+            echo "Applying AdrenoMetal $(basename "$patch")"
+            git -C drivers/AdrenoMetal apply "$patch"
           done
           echo "WORK=$WORK" >> "$CM_ENV"
           echo "UNIXNU_DEVICE=$WORK/device" >> "$CM_ENV"

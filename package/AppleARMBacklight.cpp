@@ -468,6 +468,7 @@ class ShengBacklight : public IOService {
         published = true;
         const int32_t read = native_backlight_stats[3] > 0 ? native_backlight_stats[3] : native_backlight_stats[4];
         level = to = target = read > 0 ? (uint32_t)read : kMaxLevel / 2;
+        if (!native_backlight_stats[2]) native_backlight_stats[2] = (int32_t)level;
         // CoreBrightness finds the backlight by backlight-control = true and takes it for the built-in display's only when
         // IOObjectConformsTo(service, "AppleARMBacklight") holds (CBDisplayContaineriOS findBacklight). Only for the built-in display
         // does CoreBrightness start the libEDR server (com.apple.libEDR.Notification) that QuartzCore's IOMFBServer sends to

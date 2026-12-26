@@ -15,9 +15,17 @@
 #include "WifiAssociation.h"
 #include "WifiScanResult.h"
 
-#define PROFILE "/private/etc/liuqin-wifi.conf"
+#define PROFILE_CONF "/private/etc/liuqin-wifi.conf"
+#define PROFILE_DATA_JOIN "/private/etc/liuqin-wifi-join.txt"
+#define PROFILE_ADDON_JOIN "/private/var/ngpu/etc/wifi/join.txt"
 #define WIFI_SET 0x802869c8UL
 #define WIFI_GET 0xc02869c9UL
+
+static const char *const PROFILE_PATHS[] = {
+    PROFILE_CONF,
+    PROFILE_DATA_JOIN,
+    PROFILE_ADDON_JOIN,
+};
 
 enum { SSID = 1, AUTH_TYPE = 2, BSSID = 9, SCAN = 10, STATE = 13, ASSOCIATE = 20, RESULT = 21 };
 enum { IDLE = 0, UP = 4, ASSOCIATED = 1, BAD_KEY = 21, WPA2_PERSONAL = 0x10 };
@@ -40,19 +48,32 @@ static void clear_secret(void *buffer, size_t length)
 
 static int parse_profile(char *text, size_t size, struct assoc_parameters *net)
 {
-    if (memchr(text, 0, size) || memchr(text, '\r', size)) return EINVAL;
-    if (size && text[size - 1] == '\n') size--;
+    if (memchr(text, 0, size)) return EINVAL;
+    while (size && (text[size - 1] == '\n' || text[size - 1] == '\r')) size--;
     text[size] = 0;
-    if (strncmp(text, "ssid=", 5)) return EINVAL;
     char *separator = strchr(text, '\n');
-    if (!separator || strncmp(separator + 1, "psk=", 4)) return EINVAL;
-    char *key = separator + 5;
-    size_t name_len = separator - (text + 5), key_len = strlen(key);
+    if (!separator) return EINVAL;
+    *separator = 0;
+    char *line1 = text;
+    char *line2 = separator + 1;
+    if (strchr(line2, '\n')) return EINVAL;
+    size_t l1 = strlen(line1), l2 = strlen(line2);
+    if (l1 && line1[l1 - 1] == '\r') line1[--l1] = 0;
+    if (l2 && line2[l2 - 1] == '\r') line2[--l2] = 0;
+    const char *ssid = line1;
+    const char *key = line2;
+    if (!strncmp(line1, "ssid=", 5) && !strncmp(line2, "psk=", 4)) {
+        ssid = line1 + 5;
+        key = line2 + 4;
+    } else if (!strncmp(line1, "ssid=", 5) || !strncmp(line2, "psk=", 4)) {
+        return EINVAL;
+    }
+    size_t name_len = strlen(ssid), key_len = strlen(key);
     if (!name_len || name_len > 32 || key_len < 8 || key_len > 63) return EINVAL;
     for (size_t i = 0; i < key_len; i++)
-        if (key[i] < 32 || key[i] > 126) return EINVAL;
+        if ((unsigned char)key[i] < 32 || (unsigned char)key[i] > 126) return EINVAL;
     net->ssid_length = name_len;
-    memcpy(net->ssid, text + 5, name_len);
+    memcpy(net->ssid, ssid, name_len);
     net->key_version = 1;
     net->key_cipher = 10; // WifiNet passphrase, never an open join
     net->key_length = key_len;
@@ -60,22 +81,33 @@ static int parse_profile(char *text, size_t size, struct assoc_parameters *net)
     return 0;
 }
 
-static int load_profile(struct assoc_parameters *net)
+static int load_profile_path(const char *path, struct assoc_parameters *net)
 {
-    int fd = open(PROFILE, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return errno;
     struct stat st;
-    char text[128];
+    char text[160];
     int error = EACCES;
     if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0 &&
         (st.st_mode & 07777) == 0600 && st.st_nlink == 1 &&
         st.st_size > 0 && st.st_size < (off_t)sizeof(text)) {
         ssize_t count = read(fd, text, sizeof(text));
-        error = count == st.st_size ? parse_profile(text, count, net) : EIO;
+        error = count == st.st_size ? parse_profile(text, (size_t)count, net) : EIO;
         clear_secret(text, sizeof(text));
     }
     close(fd);
     return error;
+}
+
+static int load_profile(struct assoc_parameters *net)
+{
+    int first_error = ENOENT;
+    for (size_t i = 0; i < sizeof(PROFILE_PATHS) / sizeof(PROFILE_PATHS[0]); i++) {
+        int error = load_profile_path(PROFILE_PATHS[i], net);
+        if (error == 0) return 0;
+        if (error != ENOENT && first_error == ENOENT) first_error = error;
+    }
+    return first_error;
 }
 
 static int query(int fd, int type)

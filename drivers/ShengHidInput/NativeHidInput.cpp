@@ -269,6 +269,26 @@ class NativeHidInput : public IOHIDDevice {
         if(value<0)value=0;if(value>=maximum)value=maximum-1;
         return (unsigned)((long long)value*32767/(maximum-1));
     }
+    // Panel-to-logical touch rotation: 0=0 deg portrait, 1=90 deg CCW landscape (2880x1800),
+    // 2=180 deg portrait, 3=90 deg CW landscape. Defaults to fb-rot (or 1 on macOS, 0 on iPadOS).
+    static unsigned touchRotation() {
+        static int cached=-1;
+        if(cached<0) {
+            unsigned rot=0;
+            if(PE_parse_boot_argn("touch-rot",&rot,sizeof(rot))) {
+                cached=(int)(rot&3u);
+            } else {
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+                rot=1u;
+                PE_parse_boot_argn("fb-rot",&rot,sizeof(rot));
+                cached=(int)(rot&3u);
+#else
+                cached=0;
+#endif
+            }
+        }
+        return (unsigned)cached;
+    }
     // One finger set to the event driver. The touch thread (kits/sheng/TouchProbe.cpp) calls touchNotify after it publishes a frame; there is no timer
     // watching the seqlock any more (it woke the work loop every 8 ms for nothing).
     static void touchNotify(void *context) {
@@ -296,8 +316,27 @@ class NativeHidInput : public IOHIDDevice {
         unsigned char report[1+TOUCH_FINGERS*6+1]={3};
         unsigned slot=0;
         int nextIds[TOUCH_FINGERS],nextX[TOUCH_FINGERS],nextY[TOUCH_FINGERS];
+        const unsigned rot=touchRotation();
         for(unsigned i=0;i<count && slot<TOUCH_FINGERS;++i,++slot) {
-            unsigned x=transformCoordinate(xs[i],18000),y=transformCoordinate(ys[i],28800);
+            unsigned x=0,y=0;
+            switch(rot) {
+            case 1u:
+                x=transformCoordinate(ys[i],28800);
+                y=transformCoordinate(17999-xs[i],18000);
+                break;
+            case 2u:
+                x=transformCoordinate(17999-xs[i],18000);
+                y=transformCoordinate(28799-ys[i],28800);
+                break;
+            case 3u:
+                x=transformCoordinate(28799-ys[i],28800);
+                y=transformCoordinate(xs[i],18000);
+                break;
+            default:
+                x=transformCoordinate(xs[i],18000);
+                y=transformCoordinate(ys[i],28800);
+                break;
+            }
             unsigned char *f=report+1+slot*6;
             f[0]=3;f[1]=(unsigned char)(ids[i]&0xff);f[2]=(unsigned char)x;f[3]=(unsigned char)(x>>8);f[4]=(unsigned char)y;f[5]=(unsigned char)(y>>8);   // tip, valid
             nextIds[slot]=ids[i];nextX[slot]=(int)x;nextY[slot]=(int)y;

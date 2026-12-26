@@ -392,13 +392,13 @@ unixnu = "../UniXNU"
   # aks-data-identity/aks-keybag removed for v8 bisect (silent early hang, v7 log identical to v6)
   "aks=1", "aks-sls=3",
   "offline-hid-input=1", "offline-hid-home=1",
-  "touch=4", "touch-hid=1", "touch-fw=0",
+  "touch=4", "touch-hid=1", "touch-fw=0", "touch-rot=1",
   "buttons=1", "backlight=1", "cpufreq=4", "cpufreq-l3=1",
   "smp=1", "dpu-scanout=0",
   "gpu-power=9", "gpu-metal=1", "gpu-dcvs=1", "gpu-dcvs-min=5", "gpu-dcvs-boost-ms=1200",
   "thermal=1", "thermal-level=1",
-  # GPU presentation fixed localized scroll flicker in the E-008 test.
-  "fb-gpu=1", "fb-bgra=1", "fb-half=2", "no-lc=1", "gpu-addon=1",
+  # GPU presentation fixed localized scroll flicker in the E-008 test; fb-rot=1 exposes 2880x1800 landscape.
+  "fb-gpu=1", "fb-rot=1", "fb-bgra=1", "fb-half=2", "no-lc=1", "gpu-addon=1",
   # LOGCHAN: persistent SHLOG001 v5 UFS log. vc-text dropped: kPETextMode suppresses the
   # Apple-logo graphics console and the first accepted swap kPEDisableScreens it anyway.
   "ci-mps=0", "log=1",
@@ -438,7 +438,7 @@ unixnu = "../UniXNU"
 # sheng's comment are sheng drivers (ADSP period buffer, Dual-DSI CMD, FastRpc); liuqin keeps
 # the slot budget and an empty reserved list until its own fixed DMA buffers are catalogued.
 "owned_memory_outside_ranges" = 64
-"owned_memory_outside_reserved" = []
+"owned_memory_outside_reserved" = ["0x80000000:0x80000000"]
 
 ["os_overrides"."macos-27.3-26C5035r"."payload"."runtime"]
 # [sheng] macOS runtime target with owner trust; liuqin's GPU addon uses the AdrenoMetal/Turnip route
