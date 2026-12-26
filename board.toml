@@ -415,6 +415,8 @@ unixnu = "../UniXNU"
   # Data disk start with rounds=1; in-kernel Data erase is suspect #1 and Data is
   # already initialized. Erase stays available via the install entry below.
   "data-persist=2",
+  # E-006: temporary user-authorized one-time SHNGDATA init (2026-12-26); revert immediately after build fetch.
+  "data-reset=1",
 ]
 # [sheng] 26C5035r text fixups: keep 8-bit BGRA in QuartzCore under vmm-present=1 instead of
 # 'RGhA' half-float, clear the virtualized bit for Metal GPU cloning, App Store Data scan,
