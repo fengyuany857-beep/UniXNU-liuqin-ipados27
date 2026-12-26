@@ -14,7 +14,7 @@ workflows:
         DEFCONFIG: liuqin_macos_defconfig
         OS_PROFILE: macos-27
         OS_BUILD: 26C5035r
-        DATA_SEED: build/liuqin-macos-data.dbr
+        DATA_SEED: build/liuqin-macos-data-190.dbr
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_INSTALL_CLEANUP: "1"
         HOMEBREW_NO_ENV_HINTS: "1"
@@ -70,10 +70,10 @@ workflows:
           trap 'mkdir -p "$CM_BUILD_DIR/cm-artifacts"; cp "$HOME/status.json" "$CM_BUILD_DIR/cm-artifacts/" 2>/dev/null || true' EXIT
           cd "$WORK/UniXNU"
           mkdir -p "$HOME/cm-cache"
-          if [ -f "$HOME/cm-cache/liuqin-macos-data.dbr" ]; then
+          if [ -f "$HOME/cm-cache/liuqin-macos-data-190.dbr" ]; then
             mkdir -p build
-            cp "$HOME/cm-cache/liuqin-macos-data.dbr" "$DATA_SEED"
-            cp "$HOME/cm-cache/liuqin-macos-data.dbr.json" "$DATA_SEED.json" || true
+            cp "$HOME/cm-cache/liuqin-macos-data-190.dbr" "$DATA_SEED"
+            cp "$HOME/cm-cache/liuqin-macos-data-190.dbr.json" "$DATA_SEED.json" || true
           fi
           if [ ! -f "$DATA_SEED" ]; then
             os_image=$(./unixnu ipsw fetch OS --os "$OS_PROFILE" | tail -1)
@@ -89,7 +89,7 @@ workflows:
             mkdir -p "$(dirname "$DATA_SEED")"
             sudo python3 scripts/make-macos-data-seed.py \
               "$os_image" "$DATA_SEED" \
-              --gib 180 --skip-setup --user-stdin --auto-login \
+              --gib 190 --skip-setup --user-stdin --auto-login \
               <<< '{"name": "unixnu", "password": "'"${UNIXNU_LAB_PASSWORD:?Set UNIXNU_LAB_PASSWORD in Codemagic UI}"'"}'
             sudo chown "$(id -u)" "$DATA_SEED"
           fi
@@ -99,20 +99,20 @@ workflows:
           from pathlib import Path
           spec = importlib.util.spec_from_file_location('pr', 'drivers/DarwinBoot/Test/packed_ramdisk.py')
           m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-          seed = Path('build/liuqin-macos-data.dbr')
+          seed = Path('build/liuqin-macos-data-190.dbr')
           identities = set()
           for _, data in m.regions(seed.read_bytes())[1]:
               for at in range(0, len(data), 4096):
                   if data[at:at+4096][32:36] == b'APSB':
                       identities.add(str(uuid.UUID(bytes=bytes(data[at+240:at+256]))).upper())
           assert len(identities) == 1, identities
-          Path('build/liuqin-macos-data.dbr.json').write_text(json.dumps(
+          Path('build/liuqin-macos-data-190.dbr.json').write_text(json.dumps(
               dict(data_ramdisk=str(seed), uuid=identities.pop(), bytes=seed.stat().st_size), indent=2) + '\n')
           PY
           fi
           test -f "${DATA_SEED}.json"
-          cp "$DATA_SEED" "$HOME/cm-cache/liuqin-macos-data.dbr"
-          cp "$DATA_SEED.json" "$HOME/cm-cache/liuqin-macos-data.dbr.json"
+          cp "$DATA_SEED" "$HOME/cm-cache/liuqin-macos-data-190.dbr"
+          cp "$DATA_SEED.json" "$HOME/cm-cache/liuqin-macos-data-190.dbr.json"
       - name: Bind Data volume UUID
         script: |
           set -e
@@ -121,7 +121,7 @@ workflows:
           python3 - <<'PY'
           import json, re
           from pathlib import Path
-          seed = json.loads(Path('build/liuqin-macos-data.dbr.json').read_text())
+          seed = json.loads(Path('build/liuqin-macos-data-190.dbr.json').read_text())
           config = Path('../device/configs/liuqin_macos_defconfig')
           text = config.read_text()
           if 'CONFIG_XNU_OWNER_DATA_MOUNT=y' not in text:
@@ -209,7 +209,7 @@ workflows:
         DEFCONFIG: liuqin_macos_defconfig
         OS_PROFILE: macos-27
         OS_BUILD: 26C5035r
-        DATA_SEED: build/liuqin-macos-data.dbr
+        DATA_SEED: build/liuqin-macos-data-190.dbr
         HOMEBREW_NO_AUTO_UPDATE: "1"
         HOMEBREW_NO_INSTALL_CLEANUP: "1"
         HOMEBREW_NO_ENV_HINTS: "1"
@@ -243,8 +243,8 @@ workflows:
           ART="$CM_BUILD_DIR/cm-artifacts"
           mkdir -p "$ART/out-logs"
           if [ -f "$HOME/status.json" ]; then cp "$HOME/status.json" "$ART/status.json"; fi
-          if [ -f "$WORK/UniXNU/build/liuqin-macos-data.dbr.json" ]; then
-            cp "$WORK/UniXNU/build/liuqin-macos-data.dbr.json" "$ART/liuqin-macos-data.dbr.json"
+          if [ -f "$WORK/UniXNU/build/liuqin-macos-data-190.dbr.json" ]; then
+            cp "$WORK/UniXNU/build/liuqin-macos-data-190.dbr.json" "$ART/liuqin-macos-data-190.dbr.json"
           fi
           if [ -f "$WORK/device/build/liuqin/liuqin.dtb" ]; then
             cp "$WORK/device/build/liuqin/liuqin.dtb" "$ART/liuqin.dtb"
@@ -419,10 +419,10 @@ workflows:
           cd "$WORK/UniXNU"
           mkdir -p "$HOME/cm-cache"
           # Codemagic cache restore equivalent: reuse the cached seed so the Data UUID stays stable.
-          if [ -f "$HOME/cm-cache/liuqin-macos-data.dbr" ]; then
+          if [ -f "$HOME/cm-cache/liuqin-macos-data-190.dbr" ]; then
             mkdir -p build
-            cp "$HOME/cm-cache/liuqin-macos-data.dbr" "$DATA_SEED"
-            cp "$HOME/cm-cache/liuqin-macos-data.dbr.json" "$DATA_SEED.json" || true
+            cp "$HOME/cm-cache/liuqin-macos-data-190.dbr" "$DATA_SEED"
+            cp "$HOME/cm-cache/liuqin-macos-data-190.dbr.json" "$DATA_SEED.json" || true
           fi
           if [ ! -f "$DATA_SEED" ]; then
             os_image=$(./unixnu ipsw fetch OS --os "$OS_PROFILE" | tail -1)
@@ -438,7 +438,7 @@ workflows:
             mkdir -p "$(dirname "$DATA_SEED")"
             sudo python3 scripts/make-macos-data-seed.py \
               "$os_image" "$DATA_SEED" \
-              --gib 180 --skip-setup --user-stdin --auto-login \
+              --gib 190 --skip-setup --user-stdin --auto-login \
               <<< '{"name": "unixnu", "password": "'"${UNIXNU_LAB_PASSWORD:?Set UNIXNU_LAB_PASSWORD in Codemagic UI}"'"}'
             sudo chown "$(id -u)" "$DATA_SEED"
           fi
@@ -448,21 +448,21 @@ workflows:
           from pathlib import Path
           spec = importlib.util.spec_from_file_location('pr', 'drivers/DarwinBoot/Test/packed_ramdisk.py')
           m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-          seed = Path('build/liuqin-macos-data.dbr')
+          seed = Path('build/liuqin-macos-data-190.dbr')
           identities = set()
           for _, data in m.regions(seed.read_bytes())[1]:
               for at in range(0, len(data), 4096):
                   if data[at:at+4096][32:36] == b'APSB':
                       identities.add(str(uuid.UUID(bytes=bytes(data[at+240:at+256]))).upper())
           assert len(identities) == 1, identities
-          Path('build/liuqin-macos-data.dbr.json').write_text(json.dumps(
+          Path('build/liuqin-macos-data-190.dbr.json').write_text(json.dumps(
               dict(data_ramdisk=str(seed), uuid=identities.pop(), bytes=seed.stat().st_size), indent=2) + '\n')
           PY
           fi
           test -f "${DATA_SEED}.json"
           # Codemagic cache save equivalent: persist seed + UUID sidecar for later builds.
-          cp "$DATA_SEED" "$HOME/cm-cache/liuqin-macos-data.dbr"
-          cp "$DATA_SEED.json" "$HOME/cm-cache/liuqin-macos-data.dbr.json"
+          cp "$DATA_SEED" "$HOME/cm-cache/liuqin-macos-data-190.dbr"
+          cp "$DATA_SEED.json" "$HOME/cm-cache/liuqin-macos-data-190.dbr.json"
       - name: Bind Data volume UUID to kernel defconfig
         script: |
           set -e
@@ -471,7 +471,7 @@ workflows:
           python3 - <<'PY'
           import json, re
           from pathlib import Path
-          seed = json.loads(Path('build/liuqin-macos-data.dbr.json').read_text())
+          seed = json.loads(Path('build/liuqin-macos-data-190.dbr.json').read_text())
           config = Path('../device/configs/liuqin_macos_defconfig')
           text = config.read_text()
           if 'CONFIG_XNU_OWNER_DATA_MOUNT=y' not in text:
