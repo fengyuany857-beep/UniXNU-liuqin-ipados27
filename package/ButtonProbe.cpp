@@ -26,6 +26,8 @@ extern "C" {
 
 extern "C" int armcpu_spi_attach(uint32_t, bool, void (*)(void *), void *, uint32_t *, uint64_t *) __attribute__((weak_import));
 extern "C" volatile int32_t native_backlight_stats[8] __attribute__((weak_import));
+extern "C" void sheng_backlight_lid(bool closed) __attribute__((weak_import));
+extern "C" int (*native_liuqin_screen_ctl)(int write, int *dark) __attribute__((weak_import));
 // [0] stage (1 mapped, 2 configured, 3 armed, -9 masked after an interrupt storm, other negatives: the step that failed), [1] interrupts, [2] reports, [3] pressed mask,
 // [4] power APID, [5] GPIO APID, [6] interrupts of other APIDs cleared, [7] PDC version, [8] last error, [9] spurious interrupts
 extern "C" {volatile int32_t native_buttons_stats[10];}
@@ -55,6 +57,35 @@ int gSwallowPower;
 // Set with it: the thread asks the power manager for user activity once, which makes the wake a full one (the press itself is not reported).
 int gWakeUserActive;
 void *volatile gSinkContext;
+volatile uint32_t gPowerScreenOff = 0;
+volatile uint32_t gHallLidClosed = 0;
+
+void applyScreenDark(bool dark, const char *reason) {
+    __atomic_store_n(&native_keyboard_lid_closed, dark ? 1u : 0u, __ATOMIC_RELEASE);
+    if (&sheng_backlight_lid) sheng_backlight_lid(dark);
+    IOLog("liuqin power: screen %s (%s)\n", dark ? "off" : "on", reason);
+    if (!dark) {
+        __atomic_store_n(&gWakeUserActive, 1, __ATOMIC_RELEASE);
+        __atomic_fetch_add(&gEvents, 1, __ATOMIC_RELEASE);
+        thread_wakeup((event_t)&gEvents);
+    }
+}
+
+int liuqinScreenCtl(int write, int *dark) {
+    if (!dark) return -22;
+    if (!write) {
+        const bool isDark = __atomic_load_n(&gPowerScreenOff, __ATOMIC_ACQUIRE) != 0 ||
+                            __atomic_load_n(&gHallLidClosed, __ATOMIC_ACQUIRE) != 0;
+        *dark = isDark ? 1 : 0;
+        return 0;
+    }
+    const bool wantDark = (*dark != 0);
+    __atomic_store_n(&gPowerScreenOff, wantDark ? 1u : 0u, __ATOMIC_RELEASE);
+    const bool effectiveDark = wantDark || (__atomic_load_n(&gHallLidClosed, __ATOMIC_ACQUIRE) != 0);
+    applyScreenDark(effectiveDark, wantDark ? "sysctl-off" : "sysctl-on");
+    *dark = effectiveDark ? 1 : 0;
+    return 0;
+}
 
 bool mapWindow(Window &w, uint64_t base, uint64_t size) {
     IODeviceMemory *memory = IODeviceMemory::withRange(base, size);
@@ -225,7 +256,16 @@ void buttonsThread(void *, wait_result_t) {
     int lidState = hallOk ? ((gHallLid.va[1] & 1u) == 0 ? 1 : 0) : 0;
     int lidCand = lidState;
     unsigned lidStable = 0;
+    __atomic_store_n(&gHallLidClosed, (uint32_t)lidState, __ATOMIC_RELEASE);
     __atomic_store_n(&native_keyboard_lid_closed, (uint32_t)lidState, __ATOMIC_RELEASE);
+    if (&native_liuqin_screen_ctl) native_liuqin_screen_ctl = liuqinScreenCtl;
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+    uint32_t powerSleep = 1;
+    PE_parse_boot_argn("power-sleep", &powerSleep, sizeof powerSleep);
+    bool powerHeld = false, powerForwarded = false, powerSwallowRelease = false;
+    uint64_t powerDownAt = 0, longPressTicks = 0;
+    nanoseconds_to_absolutetime(800000000ull, &longPressTicks);
+#endif
     uint64_t pollTicks = 0;
     nanoseconds_to_absolutetime(50000000ull, &pollTicks);   // 50 ms hybrid poll fallback (instant wake on IRQ)
     uint32_t seen = gEvents, last = 0;
@@ -236,6 +276,15 @@ void buttonsThread(void *, wait_result_t) {
             if (sample != lidCand) {lidCand = sample; lidStable = 0;}
             else if (sample != lidState && ++lidStable >= 3) {   // 150 ms debounce (matches liuqin DTS)
                 lidState = sample;
+                __atomic_store_n(&gHallLidClosed, (uint32_t)lidState, __ATOMIC_RELEASE);
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+                if (lidState == 1) {
+                    applyScreenDark(true, "hall-lid-close");
+                } else {
+                    __atomic_store_n(&gPowerScreenOff, 0u, __ATOMIC_RELEASE);
+                    applyScreenDark(false, "hall-lid-open");
+                }
+#else
                 __atomic_store_n(&native_keyboard_lid_closed, (uint32_t)lidState, __ATOMIC_RELEASE);
                 const bool blReady = (&native_backlight_stats && native_backlight_stats[0] >= 4);
                 const bool screenOn = blReady ? (native_backlight_stats[2] > 0) : true;
@@ -248,9 +297,41 @@ void buttonsThread(void *, wait_result_t) {
                         native_buttons_stats[2] = native_buttons_stats[2] + 2;
                     }
                 }
+#endif
             }
         }
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+        if (powerSleep != 0) {
+            const bool pwrNow = (mask & kReportPower) != 0;
+            const bool comboNow = (mask & (kReportVolumeUp | kReportVolumeDown)) != 0;
+            if (pwrNow && !powerHeld) {
+                powerHeld = true;
+                powerDownAt = mach_absolute_time();
+                powerForwarded = false;
+                powerSwallowRelease = false;
+                if (__atomic_load_n(&gPowerScreenOff, __ATOMIC_ACQUIRE) != 0) {
+                    __atomic_store_n(&gPowerScreenOff, 0u, __ATOMIC_RELEASE);
+                    applyScreenDark(lidState == 1, "power-short-wake");
+                    powerSwallowRelease = true;
+                } else if (comboNow) {
+                    powerForwarded = true;
+                }
+            } else if (pwrNow && powerHeld) {
+                if (!powerSwallowRelease && !powerForwarded &&
+                    ((mach_absolute_time() - powerDownAt) >= longPressTicks || comboNow)) {
+                    powerForwarded = true;
+                }
+            } else if (!pwrNow && powerHeld) {
+                if (!powerSwallowRelease && !powerForwarded) {
+                    __atomic_store_n(&gPowerScreenOff, 1u, __ATOMIC_RELEASE);
+                    applyScreenDark(true, "power-short-sleep");
+                }
+                powerHeld = false;
+                powerForwarded = false;
+                powerSwallowRelease = false;
+            }
+            if (!powerForwarded) mask &= ~kReportPower;
+        }
         if (__atomic_exchange_n(&gWakeUserActive, 0, __ATOMIC_ACQ_REL)) {
             if (IOPMrootDomain *root = IOService::getPMRootDomain()) root->requestUserActive(root, "sheng power key");
         }

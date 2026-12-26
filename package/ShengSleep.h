@@ -13,8 +13,8 @@
 #include <stdint.h>
 
 #define SHENG_SLEEP_GPIO_COUNT 210u
-#define SHENG_SLEEP_LID_GPIO 171u
-// gpio-reserved-ranges = <36 4> (sm8550-xiaomi-sheng.dts): secure pins, where any access aborts.
+#define SHENG_SLEEP_LID_GPIO 10u
+// gpio-reserved-ranges = <36 4> (sm8475/sm8550): secure pins, where any access aborts.
 #define SHENG_SLEEP_RESERVED_FIRST 36u
 #define SHENG_SLEEP_RESERVED_COUNT 4u
 #define SHENG_SLEEP_LID_INTID (32u + 208u)

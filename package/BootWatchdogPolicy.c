@@ -7,6 +7,7 @@
 #include <sys/sysproto.h>
 #include <sys/fcntl.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <pexpert/pexpert.h>
 
 static const char policy_head[] =
@@ -65,11 +66,111 @@ char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 disable-job
     " gpu-owned-coherent=1 disable-watchdogd=1"
     /* v8 (2026-12-26): acm_fastsim=1 and kernel_stack_pages=2 removed while bisecting
        the silent early hang after Data disk start (v6/v7 SHLOG rounds=1). */
-    " exec-env=iconservicesagent:CI_ENABLE_MPS=0"
+    /* E-011: put iconservicesagent on CPU RenderBox/CoreImage so System Settings & Dock icons render cleanly. */
+    " exec-env=iconservicesagent:CI_ENABLE_MPS=0,CI_ENABLE_METAL_GPU=0,FORCE_SOFTWARE_RENDERER=1"
 #endif
     ;
 static char policy[2048],jobs[200];
 volatile int sheng_watchdog_policy_status=-1;
+
+extern int boot_reset_mark_mode(uint8_t mode, char *text, unsigned cap);
+int (*native_liuqin_backlight_ctl)(int write, int32_t *level) = NULL;
+int (*native_liuqin_screen_ctl)(int write, int *dark) = NULL;
+
+SYSCTL_DECL(_kern);
+
+static int liuqin_last_reboot_mode = 0;
+
+static int
+sysctl_liuqin_reboot_mode SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	int val = liuqin_last_reboot_mode;
+	int error = SYSCTL_OUT(req, &val, sizeof(val));
+	if (error || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	error = SYSCTL_IN(req, &val, sizeof(val));
+	if (error) {
+		return error;
+	}
+	uint8_t sdam_mode = 0;
+	if (val == 0) {
+		sdam_mode = 0;
+	} else if (val == 1) {
+		sdam_mode = 2; /* Qualcomm PMK8350 bootloader / fastboot */
+	} else if (val == 2) {
+		sdam_mode = 1; /* Qualcomm PMK8350 recovery */
+	} else {
+		return EINVAL;
+	}
+	char msg[96];
+	int rc = boot_reset_mark_mode(sdam_mode, msg, sizeof(msg));
+	printf("liuqin reboot_mode: req=%d sdam=%u rc=%d (%s)\n", val, (unsigned)sdam_mode, rc, msg);
+	if (rc != 0) {
+		return EIO;
+	}
+	liuqin_last_reboot_mode = val;
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_reboot_mode, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    0, 0, sysctl_liuqin_reboot_mode, "I", "liuqin PMIC reboot mode (0=normal, 1=fastboot, 2=recovery)");
+
+static int
+sysctl_liuqin_brightness SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	if (!native_liuqin_backlight_ctl) {
+		return ENODEV;
+	}
+	int32_t val = 0;
+	if (native_liuqin_backlight_ctl(0, &val) != 0) {
+		return ENODEV;
+	}
+	int out = (int)val;
+	int error = SYSCTL_OUT(req, &out, sizeof(out));
+	if (error || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	error = SYSCTL_IN(req, &out, sizeof(out));
+	if (error) {
+		return error;
+	}
+	val = (int32_t)out;
+	if (native_liuqin_backlight_ctl(1, &val) != 0) {
+		return EIO;
+	}
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_brightness, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    0, 0, sysctl_liuqin_brightness, "I", "liuqin KTZ8866 panel brightness (0..2047)");
+
+static int
+sysctl_liuqin_screen_off SYSCTL_HANDLER_ARGS
+{
+#pragma unused(oidp, arg1, arg2)
+	if (!native_liuqin_screen_ctl) {
+		return ENODEV;
+	}
+	int val = 0;
+	if (native_liuqin_screen_ctl(0, &val) != 0) {
+		return ENODEV;
+	}
+	int error = SYSCTL_OUT(req, &val, sizeof(val));
+	if (error || req->newptr == USER_ADDR_NULL) {
+		return error;
+	}
+	error = SYSCTL_IN(req, &val, sizeof(val));
+	if (error) {
+		return error;
+	}
+	if (native_liuqin_screen_ctl(1, &val) != 0) {
+		return EIO;
+	}
+	return 0;
+}
+SYSCTL_PROC(_kern, OID_AUTO, liuqin_screen_off, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+    0, 0, sysctl_liuqin_screen_off, "I", "liuqin screen sleep state (0=on, 1=off)");
 
 // setup=1 or data-reset=2 (the install entry's "show Hello" choice): remove Setup's completion flags once, so this boot shows the Hello page.
 // iPadOS writes them again when Setup finishes, so later boots do not show it. Absent files are fine.

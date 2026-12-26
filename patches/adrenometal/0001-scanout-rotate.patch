@@ -1,8 +1,8 @@
 diff --git a/GpuScanoutPresenter.h b/GpuScanoutPresenter.h
-index 8c64a98..ee05c58 100644
+index 8c64a98..f417b80 100644
 --- a/GpuScanoutPresenter.h
 +++ b/GpuScanoutPresenter.h
-@@ -54,20 +54,25 @@ public:
+@@ -54,30 +54,38 @@ public:
      // One frame: encodes the GPU copy, commits, waits for the GPU. Rows are copied as whole rows of width*4 bytes.
      Result present(const Frame &frame) {
          if (!ready()) return kBadScanout;
@@ -30,10 +30,16 @@ index 8c64a98..ee05c58 100644
              if (!encoder) return kNoResource;
 -            const uint32_t params[4] = {frame.width, rows, (uint32_t)(frame.stride / 4), (uint32_t)(scanout_.stride / 4)};
 +            const uint32_t params[4] = {frame.width, rows, (uint32_t)(frame.stride / 4), (uint32_t)(scanout_.stride / 4) | (rot << 30)};
++            const uint32_t dstW = quarter ? rows : frame.width;
++            const uint32_t dstH = quarter ? frame.width : rows;
              [encoder setComputePipelineState:opaque_];
              [encoder setBuffer:source offset:0 atIndex:0];
              [encoder setBuffer:target_ offset:0 atIndex:1];
-@@ -78,6 +83,7 @@ public:
+             [encoder setBytes:params length:sizeof params atIndex:3];
+-            [encoder dispatchThreadgroups:MTLSizeMake((frame.width + 15) / 16, (rows + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
++            [encoder dispatchThreadgroups:MTLSizeMake((dstW + 15) / 16, (dstH + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
+             [encoder endEncoding];
+             [commands commit];
              [commands waitUntilCompleted];
              return commands.status == MTLCommandBufferStatusCompleted ? kOk : kGpuFailed;
          }
@@ -41,7 +47,7 @@ index 8c64a98..ee05c58 100644
          id<MTLCommandBuffer> commands = [queue_ commandBuffer];
          id<MTLBlitCommandEncoder> blit = commands ? [commands blitCommandEncoder] : nil;
          if (!blit) return kNoResource;
-@@ -108,18 +114,23 @@ public:
+@@ -108,24 +116,31 @@ public:
      }
      // A half-float frame: one thread per pixel, 16 x 8 threads a group (the kernel skips threads past the edges).
      Result convert(const Frame &frame) {
@@ -65,14 +71,23 @@ index 8c64a98..ee05c58 100644
          if (!encoder) return kNoResource;
 -        const uint32_t params[4] = {frame.width, frame.height, (uint32_t)(frame.stride / 4), (uint32_t)(scanout_.stride / 4)};
 +        const uint32_t params[4] = {frame.width, frame.height, (uint32_t)(frame.stride / 4), (uint32_t)(scanout_.stride / 4) | (rot << 30)};
++        const uint32_t dstW = quarter ? frame.height : frame.width;
++        const uint32_t dstH = quarter ? frame.width : frame.height;
          [encoder setComputePipelineState:convert_];
          [encoder setBuffer:source offset:0 atIndex:0];
          [encoder setBuffer:target_ offset:0 atIndex:1];
+         [encoder setBuffer:tables_[encoded] offset:0 atIndex:2];
+         [encoder setBytes:params length:sizeof params atIndex:3];
+-        [encoder dispatchThreadgroups:MTLSizeMake((frame.width + 15) / 16, (frame.height + 7) / 8, 1)
++        [encoder dispatchThreadgroups:MTLSizeMake((dstW + 15) / 16, (dstH + 7) / 8, 1)
+                 threadsPerThreadgroup:MTLSizeMake(16, 8, 1)];
+         [encoder endEncoding];
+         [commands commit];
 diff --git a/shaders/scanout_convert.ll b/shaders/scanout_convert.ll
-index 010993b..1cb79dc 100644
+index 010993b..7d8dc9a 100644
 --- a/shaders/scanout_convert.ll
 +++ b/shaders/scanout_convert.ll
-@@ -17,7 +17,9 @@ entry:
+@@ -17,20 +17,43 @@ entry:
    %pss = getelementptr inbounds i32, ptr addrspace(2) %p, i64 2
    %ss = load i32, ptr addrspace(2) %pss, align 8
    %pds = getelementptr inbounds i32, ptr addrspace(2) %p, i64 3
@@ -80,37 +95,48 @@ index 010993b..1cb79dc 100644
 +  %dsraw = load i32, ptr addrspace(2) %pds, align 4
 +  %rot = lshr i32 %dsraw, 30
 +  %ds = and i32 %dsraw, 1073741823
++  %qbit = and i32 %rot, 1
++  %quarter = icmp ne i32 %qbit, 0
++  %dw = select i1 %quarter, i32 %h, i32 %w
++  %dh = select i1 %quarter, i32 %w, i32 %h
    %x = extractelement <2 x i32> %gid, i64 0
    %y = extractelement <2 x i32> %gid, i64 1
-   %inx = icmp ult i32 %x, %w
-@@ -54,9 +56,24 @@ body:
-   %rg = or i32 %rs, %gs
-   %rgb = or i32 %rg, %bv
-   %px = or i32 %rgb, -16777216
+-  %inx = icmp ult i32 %x, %w
+-  %iny = icmp ult i32 %y, %h
++  %inx = icmp ult i32 %x, %dw
++  %iny = icmp ult i32 %y, %dh
+   %in = and i1 %inx, %iny
+   br i1 %in, label %body, label %done
+ 
+ body:
 +  %w1 = sub i32 %w, 1
 +  %h1 = sub i32 %h, 1
-+  %fx = sub i32 %w1, %x
-+  %fy = sub i32 %h1, %y
++  %fdx = sub i32 %w1, %x
++  %fdy = sub i32 %h1, %y
++  %r1y = sub i32 %h1, %x
++  %r3x = sub i32 %w1, %y
 +  %is1 = icmp eq i32 %rot, 1
 +  %is2 = icmp eq i32 %rot, 2
 +  %is3 = icmp eq i32 %rot, 3
-+  %dx1 = select i1 %is1, i32 %fy, i32 %x
-+  %dx2 = select i1 %is2, i32 %fx, i32 %dx1
-+  %dx = select i1 %is3, i32 %y, i32 %dx2
-+  %dy1 = select i1 %is1, i32 %x, i32 %y
-+  %dy2 = select i1 %is2, i32 %fy, i32 %dy1
-+  %dy = select i1 %is3, i32 %fx, i32 %dy2
-+  %dx64 = zext i32 %dx to i64
-+  %dy64 = zext i32 %dy to i64
-   %ds64 = zext i32 %ds to i64
--  %drow = mul i64 %y64, %ds64
--  %di = add i64 %drow, %x64
-+  %drow = mul i64 %dy64, %ds64
-+  %di = add i64 %drow, %dx64
-   %dp = getelementptr inbounds i32, ptr addrspace(1) %dst, i64 %di
-   store i32 %px, ptr addrspace(1) %dp, align 4
-   br label %done
-@@ -78,7 +95,9 @@ entry:
++  %sx1 = select i1 %is1, i32 %y, i32 %x
++  %sx2 = select i1 %is2, i32 %fdx, i32 %sx1
++  %sx = select i1 %is3, i32 %r3x, i32 %sx2
++  %sy1 = select i1 %is1, i32 %r1y, i32 %y
++  %sy2 = select i1 %is2, i32 %fdy, i32 %sy1
++  %sy = select i1 %is3, i32 %x, i32 %sy2
++  %sx64 = zext i32 %sx to i64
++  %sy64 = zext i32 %sy to i64
+   %x64 = zext i32 %x to i64
+   %y64 = zext i32 %y to i64
+   %ss64 = zext i32 %ss to i64
+-  %srow = mul i64 %y64, %ss64
+-  %x2 = shl i64 %x64, 1
++  %srow = mul i64 %sy64, %ss64
++  %x2 = shl i64 %sx64, 1
+   %si = add i64 %srow, %x2
+   %sp = getelementptr inbounds i32, ptr addrspace(1) %src, i64 %si
+   %lo = load i32, ptr addrspace(1) %sp, align 4
+@@ -78,20 +101,43 @@ entry:
    %pss = getelementptr inbounds i32, ptr addrspace(2) %p, i64 2
    %ss = load i32, ptr addrspace(2) %pss, align 8
    %pds = getelementptr inbounds i32, ptr addrspace(2) %p, i64 3
@@ -118,33 +144,44 @@ index 010993b..1cb79dc 100644
 +  %dsraw = load i32, ptr addrspace(2) %pds, align 4
 +  %rot = lshr i32 %dsraw, 30
 +  %ds = and i32 %dsraw, 1073741823
++  %qbit = and i32 %rot, 1
++  %quarter = icmp ne i32 %qbit, 0
++  %dw = select i1 %quarter, i32 %h, i32 %w
++  %dh = select i1 %quarter, i32 %w, i32 %h
    %x = extractelement <2 x i32> %gid, i64 0
    %y = extractelement <2 x i32> %gid, i64 1
-   %inx = icmp ult i32 %x, %w
-@@ -95,9 +114,24 @@ body:
+-  %inx = icmp ult i32 %x, %w
+-  %iny = icmp ult i32 %y, %h
++  %inx = icmp ult i32 %x, %dw
++  %iny = icmp ult i32 %y, %dh
+   %in = and i1 %inx, %iny
+   br i1 %in, label %body, label %done
+ 
+ body:
++  %w1 = sub i32 %w, 1
++  %h1 = sub i32 %h, 1
++  %fdx = sub i32 %w1, %x
++  %fdy = sub i32 %h1, %y
++  %r1y = sub i32 %h1, %x
++  %r3x = sub i32 %w1, %y
++  %is1 = icmp eq i32 %rot, 1
++  %is2 = icmp eq i32 %rot, 2
++  %is3 = icmp eq i32 %rot, 3
++  %sx1 = select i1 %is1, i32 %y, i32 %x
++  %sx2 = select i1 %is2, i32 %fdx, i32 %sx1
++  %sx = select i1 %is3, i32 %r3x, i32 %sx2
++  %sy1 = select i1 %is1, i32 %r1y, i32 %y
++  %sy2 = select i1 %is2, i32 %fdy, i32 %sy1
++  %sy = select i1 %is3, i32 %x, i32 %sy2
++  %sx64 = zext i32 %sx to i64
++  %sy64 = zext i32 %sy to i64
+   %x64 = zext i32 %x to i64
+   %y64 = zext i32 %y to i64
+   %ss64 = zext i32 %ss to i64
+-  %srow = mul i64 %y64, %ss64
+-  %si = add i64 %srow, %x64
++  %srow = mul i64 %sy64, %ss64
++  %si = add i64 %srow, %sx64
    %sp = getelementptr inbounds i32, ptr addrspace(1) %src, i64 %si
    %v = load i32, ptr addrspace(1) %sp, align 4
    %px = or i32 %v, -16777216
-+  %w1 = sub i32 %w, 1
-+  %h1 = sub i32 %h, 1
-+  %fx = sub i32 %w1, %x
-+  %fy = sub i32 %h1, %y
-+  %is1 = icmp eq i32 %rot, 1
-+  %is2 = icmp eq i32 %rot, 2
-+  %is3 = icmp eq i32 %rot, 3
-+  %dx1 = select i1 %is1, i32 %fy, i32 %x
-+  %dx2 = select i1 %is2, i32 %fx, i32 %dx1
-+  %dx = select i1 %is3, i32 %y, i32 %dx2
-+  %dy1 = select i1 %is1, i32 %x, i32 %y
-+  %dy2 = select i1 %is2, i32 %fy, i32 %dy1
-+  %dy = select i1 %is3, i32 %fx, i32 %dy2
-+  %dx64 = zext i32 %dx to i64
-+  %dy64 = zext i32 %dy to i64
-   %ds64 = zext i32 %ds to i64
--  %drow = mul i64 %y64, %ds64
--  %di = add i64 %drow, %x64
-+  %drow = mul i64 %dy64, %ds64
-+  %di = add i64 %drow, %dx64
-   %dp = getelementptr inbounds i32, ptr addrspace(1) %dst, i64 %di
-   store i32 %px, ptr addrspace(1) %dp, align 4
-   br label %done

@@ -399,9 +399,8 @@ unixnu = "../UniXNU"
   "thermal=1", "thermal-level=1",
   # GPU presentation fixed localized scroll flicker in the E-008 test; fb-rot=1 exposes 2880x1800 landscape.
   "fb-gpu=1", "fb-rot=1", "fb-bgra=1", "fb-half=2", "no-lc=1", "gpu-addon=1",
-  # LOGCHAN: persistent SHLOG001 v5 UFS log. vc-text dropped: kPETextMode suppresses the
-  # Apple-logo graphics console and the first accepted swap kPEDisableScreens it anyway.
-  "ci-mps=0", "log=1",
+  # E-011: default log=0 for daily use (eliminates 2s UFS SHLOG writes; live SSH/dmesg available, set log=1 locally when debugging).
+  "ci-mps=0", "log=0",
   "usb=1", "adsp=2", "battery=1", "audio=5", "wifi=5",
   # macOS Wi-Fi: en0 is ShengEthernet (IOEthernetController of the original IONetworkingFamily), which carries
   # WifiNet's frames and carries the radio's address from /chosen/mac-address-wifi0. ethernet=1 starts it with

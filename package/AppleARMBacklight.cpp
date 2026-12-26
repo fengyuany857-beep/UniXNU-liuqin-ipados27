@@ -45,6 +45,7 @@ extern "C" {volatile int32_t native_backlight_request[6];}
 extern "C" int armcpu_spi_attach(uint32_t, bool, void (*)(void *), void *, uint32_t *, uint64_t *) __attribute__((weak_import));
 // The frames the display shows (GopFramebuffer NativeLegacyDisplay.cpp): [7] copies, [9] flips, [10] latches.
 extern "C" volatile uint32_t native_legacy_swapstat[16] __attribute__((weak_import));
+extern "C" int (*native_liuqin_backlight_ctl)(int write, int32_t *level) __attribute__((weak_import));
 
 namespace {
 // Xiaomi Pad 6 Pro (liuqin, SM8475): single Kinetic KTZ8866 at I2C 0x11 on i2c1@984000 (QUPv3 wrap0 SE1, GIC_SPI 602).
@@ -242,7 +243,12 @@ class ShengBacklight : public IOService {
         if (!self) return;
         native_backlight_request[2] = native_backlight_request[2] + 1;
         const uint64_t request = __atomic_exchange_n(&gRequest, 0ull, __ATOMIC_ACQUIRE);
-        if (request >> 63) {native_backlight_request[3] = native_backlight_request[3] + 1; self->beginFade((uint32_t)(request >> 16) & 0xffff, (uint32_t)request & 0xffff);}
+        if (request >> 63) {
+            const uint32_t goal = (uint32_t)(request >> 16) & 0xffff;
+            native_backlight_request[3] = native_backlight_request[3] + 1;
+            self->beginFade(goal, (uint32_t)request & 0xffff);
+            self->publish(goal);
+        }
     }
     static void tickFired(OSObject *owner, IOTimerEventSource *) {
         if (ShengBacklight *self = static_cast<ShengBacklight *>(owner)) self->service();
@@ -442,7 +448,26 @@ class ShengBacklight : public IOService {
     // AppleM68Buttons do, and are not part of this kernel), and the service is never freed.
     static inline const OSMetaClass *gAppleClass = nullptr;
     static inline bool gImpersonating = false;
+    static inline ShengBacklight *volatile gInstance = nullptr;
     static const OSMetaClass *appleMetaClass(const OSMetaClassBase *) {return gAppleClass;}
+    static int ctlCallback(int write, int32_t *val) {
+        ShengBacklight *self = __atomic_load_n(&gInstance, __ATOMIC_ACQUIRE);
+        if (!self || !self->published || !val) return -19;
+        if (!write) {
+            *val = (int32_t)__atomic_load_n(&self->level, __ATOMIC_ACQUIRE);
+            return 0;
+        }
+        int32_t requested = *val;
+        if (requested < 0) requested = 0;
+        if (requested > (int32_t)kMaxLevel) requested = (int32_t)kMaxLevel;
+        bump(1);
+        native_backlight_request[0] = requested;
+        native_backlight_request[1] = 0;
+        __atomic_store_n(&gRequest, 1ull << 63 | (uint64_t)(uint32_t)requested << 16, __ATOMIC_RELEASE);
+        if (self->request) self->request->setTimeoutUS(1);
+        *val = requested;
+        return 0;
+    }
     bool impersonate() {
         enum {kSlots = 320, kGetMetaClass = 7};
         const OSSymbol *name = OSSymbol::withCString("AppleARMBacklight");
@@ -480,11 +505,13 @@ class ShengBacklight : public IOService {
         // backboardd's sandbox profile refuses FadePeriod on this service (int-276), and CoreBrightness sends it with every brightness:
         // the grant (patches/xnu/zzwb-native-sandbox-grant-set-properties.patch) lets backboardd alone set its properties, which
         // setProperties checks itself.
-        if (control == 1 && impersonate()) {setProperty("NativeSandboxGrantProcess", "backboardd"); setProperty("backlight-control", true);}
+        if (control == 1 && impersonate()) {setProperty("NativeSandboxGrantProcess", "backboardd,corebrightnessd,WindowServer"); setProperty("backlight-control", true);}
         const bool impersonated = control == 1 && gAppleClass;
         publishCalibration();
         publish(level);
         registerService();
+        __atomic_store_n(&gInstance, this, __ATOMIC_RELEASE);
+        if (&native_liuqin_backlight_ctl) native_liuqin_backlight_ctl = &ShengBacklight::ctlCallback;
         native_backlight_stats[0] = impersonated ? 4 : 3;
         IOLog("liuqin backlight: published st=%d lvl=%u read=%d cfg=0x%x err=%d\n",
               native_backlight_stats[0], level, native_backlight_stats[3],
