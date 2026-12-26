@@ -681,6 +681,12 @@ workflows:
       - cm-artifacts/boot.img
       - cm-artifacts/build-kernel.log
       - cm-artifacts/out-logs/*
+    publishing:
+      # Build experiment branches (xkiro/*) on push; keeps default main behavior.
+      triggers:
+        push:
+          - branch_patterns: [main, xkiro/*]
+            events: [push]
   liuqin-macos-userdata:
     name: liuqin macOS 27.3 userdata image
     instance_type: mac_mini_m2
