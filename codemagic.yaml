@@ -47,7 +47,7 @@ workflows:
             echo "Applying $(basename "$patch")"
             git apply "$patch"
           done
-          for patch in ../device/patches/adrenometal/*.patch; do
+          for patch in "$WORK/device/patches/adrenometal/"*.patch; do
             echo "Applying AdrenoMetal $(basename "$patch")"
             git -C drivers/AdrenoMetal apply "$patch"
           done
@@ -309,7 +309,7 @@ workflows:
             echo "Applying $(basename "$patch")"
             git apply "$patch"
           done
-          for patch in ../device/patches/adrenometal/*.patch; do
+          for patch in "$WORK/device/patches/adrenometal/"*.patch; do
             echo "Applying AdrenoMetal $(basename "$patch")"
             git -C drivers/AdrenoMetal apply "$patch"
           done
@@ -757,7 +757,7 @@ workflows:
             echo "Applying $(basename "$patch")"
             git apply "$patch"
           done
-          for patch in ../device/patches/adrenometal/*.patch; do
+          for patch in "$WORK/device/patches/adrenometal/"*.patch; do
             echo "Applying AdrenoMetal $(basename "$patch")"
             git -C drivers/AdrenoMetal apply "$patch"
           done
