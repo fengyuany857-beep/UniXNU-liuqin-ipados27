@@ -1,12 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Authenticate the firmware's root-policy sidecar with a compiled-in owner key.
-/* Cupid bring-up: force unverified root windows until the owner-signed
- * cupid policy headers exist. */
-#if defined(NATIVE_VERIFIED_BLOCK)
-#undef NATIVE_VERIFIED_BLOCK
-#endif
-#define NATIVE_VERIFIED_BLOCK 0
-
 #include <IOKit/IOService.h>
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOMemoryDescriptor.h>
@@ -26,21 +19,15 @@ NativeVerifiedBlockPolicy verified_root_policies[16];
 uint64_t verified_root_policy_count;
 }
 
-#if defined(NATIVE_VERIFIED_BLOCK) && NATIVE_VERIFIED_BLOCK
 static uint64_t read64(const uint8_t *p)
 {
     uint64_t n = 0;
     for (unsigned i = 0; i != 8; ++i) n |= uint64_t(p[i]) << (i * 8);
     return n;
 }
-#endif
 
 extern "C" bool native_source_root_policies_load(void)
 {
-#if !defined(NATIVE_VERIFIED_BLOCK) || !NATIVE_VERIFIED_BLOCK
-    /* Cupid bring-up: the owner-signed cupid policy headers are not built yet. */
-    return true;
-#else
     if (verified_root_policy_count) return true;
     IORegistryEntry *entry = IORegistryEntry::fromPath("/chosen/memory-map", gIODTPlane);
     if (!entry) return false;
@@ -95,5 +82,4 @@ extern "C" bool native_source_root_policies_load(void)
     if (cursor != length) return false;
     verified_root_policy_count = count;
     return true;
-#endif
 }

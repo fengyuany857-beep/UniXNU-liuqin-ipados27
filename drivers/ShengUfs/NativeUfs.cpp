@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Native sheng SM8450 (cupid) UFS bring-up. Default-off: no MMIO is touched unless
 // native-ufs-probe=1 is present. This is a register probe, not a storage driver.
-/* Cupid bring-up: force unverified root windows until the owner-signed
- * cupid policy headers exist. */
-#if defined(NATIVE_VERIFIED_BLOCK)
-#undef NATIVE_VERIFIED_BLOCK
-#endif
-#define NATIVE_VERIFIED_BLOCK 0
-
 #include <IOKit/IOService.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/storage/IOBlockStorageDevice.h>
@@ -24,6 +17,7 @@
 #if defined(NATIVE_VERIFIED_BLOCK) && NATIVE_VERIFIED_BLOCK
 #include "verified_root.h"
 #include "VerifiedBlockPolicy.h"
+#include "VerifiedWindowTable.h"
 extern "C" {
 extern const struct vr_crypto vr_xnu_crypto;
 extern const uint8_t verified_root_key[];
@@ -2158,7 +2152,7 @@ class NativeUfsBlock : public IOBlockStorageDevice {
   uint8_t envelopeDigest[48] = {};
   volatile bool envelopeDigestReady = false;
   bool cachedEnvelopeDigest (uint8_t out[48]);
-  bool configureVerification ();
+  bool configureVerification (bool legacyLayout);
   bool configureCachedTable (const uint8_t *manifest, uint64_t hashBytes);
 #endif
 public:
@@ -2167,7 +2161,7 @@ public:
   bool signedVolumeUuid (char out[37]) const;
 #endif
   const char *windowLabel () const { return label; }
-  bool configure (const char *name, uint64_t absoluteOffset, uint64_t size);
+  bool configure (const char *name, uint64_t absoluteOffset, uint64_t size, bool legacyLayout);
   bool start (IOService *provider) override;
   void free () override;
   IOReturn doEjectMedia () override { return kIOReturnUnsupported; }
@@ -2236,7 +2230,7 @@ static void rootDiagnosticFailure (const char *reason)
   panic ("%s", gRootDiagnosticText);
 }
 
-bool NativeUfsBlock::configure (const char *name, uint64_t absoluteOffset, uint64_t size)
+bool NativeUfsBlock::configure (const char *name, uint64_t absoluteOffset, uint64_t size, bool legacyLayout)
 {
   if (!name || !ufsWindowGeometry (absoluteOffset, size)) {
     return false;
@@ -2257,8 +2251,9 @@ bool NativeUfsBlock::configure (const char *name, uint64_t absoluteOffset, uint6
 #if defined(NATIVE_VERIFIED_BLOCK) && NATIVE_VERIFIED_BLOCK
   // Reads are served only after each 4096-byte integrity block verifies against the owner-signed
   // policy; without a matching policy the device is never published.
-  return configureVerification ();
+  return configureVerification (legacyLayout);
 #else
+  (void) legacyLayout;
   return true;
 #endif
 }
@@ -2469,7 +2464,7 @@ bool NativeUfsBlock::configureCachedTable (const uint8_t *manifest, uint64_t has
   return true;
 }
 
-bool NativeUfsBlock::configureVerification ()
+bool NativeUfsBlock::configureVerification (bool legacyLayout)
 {
   gRootDiagnostic.stage = "policy selection";
   gRootDiagnostic.windowBytes = bytes;
@@ -2506,8 +2501,10 @@ bool NativeUfsBlock::configureVerification ()
     gRootDiagnostic.stage = "no capacity-matching policy";
     return false;
   }
-  // A header-only policy carries its hash table in the root image instead of the boot image.
+  // Version 1 has no table objects. Rebuild the table in memory and authenticate
+  // it with the same signed policy used for a table stored in the image.
   const bool headerOnly = manifestBytes == VR_HEADER_BYTES + VR_SIGNATURE_BYTES;
+  const bool deriveTable = headerOnly && legacyLayout;
   uint64_t hashBytes = 0;
   if (headerOnly) {
     uint64_t count = 0;
@@ -2517,7 +2514,7 @@ bool NativeUfsBlock::configureVerification ()
       return false;
     }
     hashBytes = count * 32;
-    if (vrootCacheWanted ()) return configureCachedTable (manifest, hashBytes);
+    if (!deriveTable && vrootCacheWanted ()) return configureCachedTable (manifest, hashBytes);
     manifestBytes += hashBytes;
   }
   gRootDiagnostic.stage = "policy storage";
@@ -2536,10 +2533,16 @@ bool NativeUfsBlock::configureVerification ()
   __atomic_fetch_add (&native_ufs_vroot_wired_bytes, verifiedStorageBytes, __ATOMIC_RELAXED);
   if (headerOnly) {
     memcpy (reinterpret_cast<void *> (verifiedStorage), manifest, VR_HEADER_BYTES + VR_SIGNATURE_BYTES);
-    gRootDiagnostic.stage = "policy table object read";
-    if (!readPolicyTable (label, reinterpret_cast<uint8_t *> (verifiedStorage) + VR_HEADER_BYTES + VR_SIGNATURE_BYTES,
-                          hashBytes)) {
-      return false;
+    uint8_t *hashes = reinterpret_cast<uint8_t *> (verifiedStorage) + VR_HEADER_BYTES + VR_SIGNATURE_BYTES;
+    if (deriveTable) {
+      gRootDiagnostic.stage = "policy table from root window";
+      auto read = [this] (uint64_t first, uint32_t count, uint8_t *out) {
+        return hostRead4k (0, absolute / VR_BLOCK_BYTES + first, count, out) == kIOReturnSuccess;
+      };
+      if (!hashRootWindow (bytes, hashes, hashBytes, gScratch, kDataMax / VR_BLOCK_BYTES, read, vr_xnu_crypto)) return false;
+    } else {
+      gRootDiagnostic.stage = "policy table object read";
+      if (!readPolicyTable (label, hashes, hashBytes)) return false;
     }
   } else {
     memcpy (reinterpret_cast<void *> (verifiedStorage), manifest, manifestBytes);
@@ -2556,6 +2559,7 @@ bool NativeUfsBlock::configureVerification ()
                         &vr_xnu_crypto, &verified);
   gRootDiagnostic.verify = static_cast<uint32_t> (status);
   verifiedReady = status == VR_OK && verified.hashes && verified.image_bytes == bytes;
+  if (verifiedReady && deriveTable) IOLog ("NativeUfs: authenticated version 1 hash table for %s\n", label);
   return verifiedReady;
 }
 
@@ -3252,7 +3256,8 @@ bool NativeUfs::startRoot (IOService *provider)
       gPendingUuid[index][0] = 0;
       uint64_t absolute = layout->userdataFirst * 4096ULL + layout->window[index].offset;
       if (!device || !device->init (static_cast<OSDictionary *> (nullptr)) ||
-          !device->configure (layout->window[index].name, absolute, layout->window[index].size)) return false;
+          !device->configure (layout->window[index].name, absolute, layout->window[index].size,
+                              layout->manifestVersion == 1)) return false;
       gRootDiagnostic.stage = "root window attachment";
       if (!device->attach (owner)) return false;
       gPendingAttached[index] = true;

@@ -85,6 +85,11 @@ its kept page hash and cached. A table page that does not match is not cached an
 every block it covers is refused. The cache is allocated before the windows are
 published, so a page-in under memory pressure fills it without allocating.
 
+A version 1 SHNGROOT image has no table objects. The driver reads each window
+before publishing it and reconstructs its block hashes in memory. The original
+signed policy must authenticate the resulting table and the driver checks every
+subsequent read against the read-only table. No partition metadata is written.
+
 | Boot argument | Effect |
 | --- | --- |
 | `native-vroot-cache=N` | Table page cache in MiB (default 8: 2048 pages, 1 GiB of image) |

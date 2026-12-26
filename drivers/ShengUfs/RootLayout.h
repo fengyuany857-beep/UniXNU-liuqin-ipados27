@@ -14,6 +14,7 @@ struct RootLayout {
   uint64_t imageBytes;                    // size of the flashed root image from the manifest (0 when none)
   uint64_t gptEntriesLba;                 // GPT facts recorded for the persistent store's before/after comparison
   uint32_t gptHeaderCrc, gptEntriesCrc, gptEntryCount;
+  uint32_t manifestVersion;
   uint32_t windows;
   RootWindow window[4];
   uint32_t objects;                       // version 2: data the kernel reads itself (policy tables, firmware)
@@ -216,6 +217,7 @@ static bool findRootLayout (RootLayout *layout, const char **why)
         }
         if (bounds) {
           layout->imageBytes = imageBytes;
+          layout->manifestVersion = version;
           layout->manifestStatus = 0;
         } else {
           layout->windows = layout->objects = 0;

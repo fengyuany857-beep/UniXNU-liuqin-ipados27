@@ -4,18 +4,8 @@
 // The owner-root kernel patches ask these queries after mounting: the device
 // must be the BSD node of exactly one IOMedia whose provider chain reaches a
 // NativeUfs window that verified the media's volume UUID.
-/* Cupid bring-up: the source-storage windows are trusted by construction
- * (no owner policy bundle yet), so the root-authorization query accepts the
- * mounted source root instead of requiring a signed media UUID. */
-#if defined(NATIVE_VERIFIED_BLOCK)
-#undef NATIVE_VERIFIED_BLOCK
-#endif
-#define NATIVE_VERIFIED_BLOCK 0
-
 #include <IOKit/IOService.h>
 #include <IOKit/IOBSD.h>
-#include <IOKit/IODeviceTreeSupport.h>
-#include <libkern/c++/OSData.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSIterator.h>
 #include <libkern/c++/OSNumber.h>
@@ -28,8 +18,6 @@ int native_ufs_block_authenticates(IOService *provider, const char *uuid, uint8_
 int native_verified_block_root_authorized(dev_t device);
 int native_verified_block_manifest_sha384(dev_t device, const char *uuid, uint8_t digest[48]);
 int native_verified_block_volume_device(const char *uuid, dev_t *device, char *path, size_t size);
-int native_owner_publish_boot_manifest(dev_t rootDevice, const char *rootUUID,
-    dev_t cacheDevice, const char *cacheUUID);
 extern volatile int native_owner_cache_stage;
 extern volatile int native_owner_cache_status;
 extern volatile int native_owner_cache_mount_status;
@@ -83,25 +71,7 @@ static int verifiedVolumeQuery(dev_t device, const char *expectedUUID, uint8_t *
 
 extern "C" int native_verified_block_root_authorized(dev_t device)
 {
-#if !defined(NATIVE_VERIFIED_BLOCK) || !NATIVE_VERIFIED_BLOCK
-    (void) device;
-    return 1;
-#else
     return verifiedVolumeQuery(device, nullptr, nullptr);
-#endif
-}
-
-// 1 when the device tree already carries a 48-byte developer boot-manifest
-// identity (the ADT chosen value). The owner publisher must not replace it,
-// and unverified bring-up windows cannot produce the owner digest.
-extern "C" int native_owner_boot_manifest_provided(void)
-{
-    IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
-    if (!chosen) return 0;
-    OSData *value = OSDynamicCast(OSData, chosen->getProperty("boot-manifest-hash"));
-    const bool provided = value && value->getLength() == 48;
-    chosen->release();
-    return provided ? 1 : 0;
 }
 
 // The panic text travels through one string so the owner patch keeps the same
@@ -114,15 +84,6 @@ extern "C" const char *native_owner_cache_diagnostic(void)
         native_owner_cache_status, native_owner_cache_stage, native_owner_cache_status,
         native_owner_cache_mount_status, native_owner_cache_device_path);
     return text;
-}
-
-// A seeded development identity already satisfies launchd; the publisher
-// refuses to replace it and cannot digest unverified windows.
-extern "C" int native_owner_publish_boot_manifest_seeded(dev_t rootDevice, const char *rootUUID,
-    dev_t cacheDevice, const char *cacheUUID)
-{
-    if (native_owner_boot_manifest_provided()) return 1;
-    return native_owner_publish_boot_manifest(rootDevice, rootUUID, cacheDevice, cacheUUID);
 }
 
 extern "C" int native_verified_block_manifest_sha384(dev_t device, const char *uuid, uint8_t digest[48])
