@@ -266,8 +266,8 @@ bluetooth_tool = "scripts/build-bluetooth-userspace.py"
 bluetooth_target = "ios27"
 
 [payload.runtime.launchd_job_environment."com.apple.iconservices.iconservicesagent"]
-FORCE_SOFTWARE_RENDERER = "0"
-CI_ENABLE_METAL_GPU = "0"
+CI_ENABLE_MPS = "0"
+CI_ENABLE_METAL_GPU = "1"
 
 [payload.adt]
 # Matches Apple iPad17,3 (0x8142) from profiles/os/ipados-27.0.1-24A446/profile.toml.

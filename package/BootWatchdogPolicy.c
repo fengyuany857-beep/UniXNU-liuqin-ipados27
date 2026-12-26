@@ -66,8 +66,8 @@ char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 disable-job
     " gpu-owned-coherent=1 disable-watchdogd=1"
     /* v8 (2026-12-26): acm_fastsim=1 and kernel_stack_pages=2 removed while bisecting
        the silent early hang after Data disk start (v6/v7 SHLOG rounds=1). */
-    /* E-011: put iconservicesagent on CPU RenderBox/CoreImage so System Settings & Dock icons render cleanly. */
-    " exec-env=iconservicesagent:CI_ENABLE_MPS=0,CI_ENABLE_METAL_GPU=0,FORCE_SOFTWARE_RENDERER=1"
+    /* E-012: disabling Metal leaves Core Image without a default renderer on liuqin. */
+    " exec-env=iconservicesagent:CI_ENABLE_MPS=0,CI_ENABLE_METAL_GPU=1"
 #endif
     ;
 static char policy[2048],jobs[200];
