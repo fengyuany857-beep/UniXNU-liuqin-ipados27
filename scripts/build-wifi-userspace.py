@@ -40,6 +40,25 @@ def main():
     if not digest:
         raise SystemExit("Missing liuqin-wifi CDHash")
 
+    power_label = "org.unixnu.liuqin.power"
+    power_binary = out / "bin/liuqin-power"
+    subprocess.run([
+        "xcrun", "clang", "-target", "arm64e-apple-macos27.0", "-isysroot", sdk,
+        "-Os", "-Wall", "-Wextra", "-Werror", "-I", ROOT / "userspace",
+        ROOT / "userspace/liuqin-power.c",
+        "-framework", "IOKit", "-framework", "CoreFoundation",
+        "-o", power_binary,
+    ], check=True)
+    power_binary.chmod(0o755)
+    subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", power_label,
+                    "--pagesize", os.environ.get("UNIXNU_PAGE_SIZE", "16384"), power_binary], check=True)
+    subprocess.run(["codesign", "--verify", "--strict", power_binary], check=True)
+    power_details = subprocess.run(["codesign", "--display", "--verbose=4", power_binary],
+                                   check=True, capture_output=True, text=True).stderr
+    power_digest = re.search(r"^CDHash=([0-9a-f]{40})$", power_details, re.M)
+    if not power_digest:
+        raise SystemExit("Missing liuqin-power CDHash")
+
     # Optional CI-secret Wi-Fi join.txt and SSH public key staging (never logged or hashed into report.json).
     wifi_join_env = os.environ.get("UNIXNU_WIFI_JOIN", "").strip()
     wifi_ssid_env = os.environ.get("UNIXNU_WIFI_SSID", "").strip()
@@ -216,52 +235,14 @@ def main():
     ssh_plist = out / "daemons" / (ssh_label + ".plist")
     ssh_plist.write_bytes(plistlib.dumps(ssh_job))
 
-    # Bidirectional screen-sleep coordinator:
-    # 1) Power button / Hall lid -> kernel sets screen_off=1 -> blank WindowServer (0 FPS) via pmset displaysleepnow.
-    # 2) Natural idle display sleep ("自然熄屏") -> powerd releases "Prevent sleep while display is on" -> set
-    #    kern.liuqin_screen_off=1 so KTZ8866 BL_EN turns completely OFF (zero-photon Android black) + lock touch.
-    power_label = "org.unixnu.liuqin.power"
-    power_script = (
-        'prev=0\n'
-        'seen_on=0\n'
-        'grace=0\n'
-        'idle_miss=0\n'
-        'while /bin/sleep 1; do\n'
-        '  cur=$(/usr/sbin/sysctl -n kern.liuqin_screen_off 2>/dev/null) || continue\n'
-        '  if [ "$cur" = "1" ]; then\n'
-        '    idle_miss=0\n'
-        '    if [ "$prev" != "1" ]; then\n'
-        '      /usr/bin/pmset displaysleepnow >/dev/null 2>&1 || true\n'
-        '    fi\n'
-        '  else\n'
-        '    if [ "$prev" = "1" ]; then\n'
-        '      grace=6\n'
-        '      idle_miss=0\n'
-        '      (/usr/bin/caffeinate -u -t 2 >/dev/null 2>&1 || true) &\n'
-        '    fi\n'
-        '    if /usr/bin/pmset -g assertions 2>/dev/null | /usr/bin/grep -Fq "Prevent sleep while display is on"; then\n'
-        '      seen_on=1\n'
-        '      idle_miss=0\n'
-        '      [ "$grace" -gt 0 ] && grace=$((grace - 1))\n'
-        '    elif [ "$seen_on" -eq 1 ]; then\n'
-        '      if [ "$grace" -gt 0 ]; then\n'
-        '        grace=$((grace - 1))\n'
-        '      else\n'
-        '        idle_miss=$((idle_miss + 1))\n'
-        '        if [ "$idle_miss" -ge 2 ]; then\n'
-        '          /usr/sbin/sysctl -w kern.liuqin_screen_off=1 >/dev/null 2>&1 || true\n'
-        '          cur=1\n'
-        '          idle_miss=0\n'
-        '        fi\n'
-        '      fi\n'
-        '    fi\n'
-        '  fi\n'
-        '  prev="$cur"\n'
-        'done\n'
-    )
+    # Bidirectional screen-sleep coordinator (native steady-state zero-fork C daemon):
+    # 1) Power button / Hall lid -> kernel sets screen_off=1 -> edge-only pmset displaysleepnow.
+    # 2) Wake 1->0 -> native IOPMAssertionDeclareUserActivity + 2 s monotonic release (no caffeinate).
+    # 3) Natural idle display sleep -> powerd releases "Prevent sleep while display is on" ->
+    #    after 6 s monotonic wake grace + 2 consecutive valid off reads, write kern.liuqin_screen_off=1.
     power_job = {
         "Label": power_label,
-        "ProgramArguments": ["/bin/sh", "-c", power_script],
+        "ProgramArguments": ["/private/var/ngpu/bin/liuqin-power"],
         "UserName": "root",
         "RunAtLoad": True,
         "KeepAlive": True,
@@ -272,11 +253,11 @@ def main():
 
     report.write_text(json.dumps({
         "built": True, "target": args.target, "hardware_verified": False,
-        "cdhash": digest[1], "daemons_prefix": "Library/LaunchDaemons",
+        "cdhash": digest[1], "power_cdhash": power_digest[1], "daemons_prefix": "Library/LaunchDaemons",
         "files": {str(path.relative_to(out)): hashlib.sha256(path.read_bytes()).hexdigest()
-                  for path in (binary, plist, ssh_plist, power_plist)},
+                  for path in (binary, power_binary, plist, ssh_plist, power_plist)},
     }, indent=2) + "\n")
-    print(f"Staged signed liuqin-wifi, sshd, and power LaunchDaemons in {out}")
+    print(f"Staged signed liuqin-wifi, liuqin-power, and sshd LaunchDaemons in {out}")
 
 
 if __name__ == "__main__":
