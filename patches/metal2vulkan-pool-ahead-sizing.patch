@@ -1,0 +1,133 @@
+diff --git a/crates/metal2vulkan-runtime/src/memory.rs b/crates/metal2vulkan-runtime/src/memory.rs
+index 688a996..e31f9f2 100644
+--- a/crates/metal2vulkan-runtime/src/memory.rs
++++ b/crates/metal2vulkan-runtime/src/memory.rs
+@@ -1407,6 +1407,15 @@ impl<T> Pool<T> {
+             .sum()
+     }
+ 
++    /// The bytes of its largest pooled block, or 0 where it holds none.
++    pub(super) fn largest_pooled_bytes(&self) -> u64 {
++        (self.blocks.iter().flatten())
++            .filter(|block| !block.dedicated)
++            .map(|block| block.ranges.len())
++            .max()
++            .unwrap_or(0)
++    }
++
+     /// Whether a pooled block has room for `size` bytes at the largest alignment asked of the
+     /// pool so far: whether [`Pool::room`] is that long.
+     ///
+@@ -3482,7 +3491,7 @@ impl Memory {
+     /// near its next block ([`Pool::near_next`]). A pool's first block is no growth: a pool that
+     /// takes one block and stays within it keeps none ahead.
+     fn growing(&mut self, pool: (Holds, u32)) -> bool {
+-        let bytes = self.block_bytes(pool.1);
++        let bytes = self.current_block_bytes(pool);
+         let pool = self.pool(pool.0, pool.1);
+         let grew = (pool.grew(None)).is_some_and(|at| at.elapsed() < KEPT_EMPTY_FOR);
+         grew || pool.near_next(bytes)
+@@ -3825,6 +3834,15 @@ impl Memory {
+         self.next_block_bytes(pool, 1)
+     }
+ 
++    /// The current pooled block size of `pool` against which room thresholds (`keep_pool_room`,
++    /// `near_next`, `ready_after_placing`, `sweep_kept`, `sweep_due`) are measured: its largest
++    /// pooled block, at least [`FIRST_BLOCK_BYTES`] and at most [`Memory::block_bytes`].
++    fn current_block_bytes(&self, pool: (Holds, u32)) -> u64 {
++        let largest = self.pool_ref(pool.0, pool.1).largest_pooled_bytes();
++        let most = self.block_bytes(pool.1);
++        largest.max(FIRST_BLOCK_BYTES).min(most)
++    }
++
+     /// The bytes of each live pooled block that holds `holds`, of every memory type, for the
+     /// crate's device tests.
+     #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
+@@ -4197,7 +4215,7 @@ impl Memory {
+         while at < self.readying.len() {
+             let (holds, type_index) = self.readying[at].pool();
+             let started = self.readying[at].started();
+-            let bytes = self.block_bytes(type_index);
++            let bytes = self.current_block_bytes((holds, type_index));
+             let pool = self.pool(holds, type_index);
+             let room = ahead_room(bytes);
+             let since = pool.grew(None).map_or(started, |grew| grew.max(started));
+@@ -4258,7 +4276,7 @@ impl Memory {
+         for at in 0..self.readying.len() {
+             let (holds, type_index) = self.readying[at].pool();
+             let (started, finished) = (self.readying[at].started(), self.readying[at].finished());
+-            let room = ahead_room(self.block_bytes(type_index));
++            let room = ahead_room(self.current_block_bytes((holds, type_index)));
+             let pool = self.pool(holds, type_index);
+             let since = pool.grew(None).map_or(started, |grew| grew.max(started));
+             let due = since + KEPT_EMPTY_FOR;
+@@ -6238,8 +6256,11 @@ pub(super) fn keep_room(
+             continue;
+         }
+         let addressed = pool.0.buffers().then_some(&**counts);
+-        let bytes = lock(memory).pooled_bytes(pool);
+-        keep_pool_room(memory, device, (&maker, addressed), (pool, bytes));
++        let (room_need, bytes) = {
++            let guard = lock(memory);
++            (guard.current_block_bytes(pool) / 2, guard.pooled_bytes(pool))
++        };
++        keep_pool_room(memory, device, (&maker, addressed), (pool, room_need, bytes));
+         ready_if_growing(&mut lock(memory), pool);
+     }
+     // The pools of exportable buffers, which the creation calls themselves place in
+@@ -6252,17 +6273,18 @@ pub(super) fn keep_room(
+     }
+ }
+ 
+-/// Keep room for half a block of `bytes` in `pool` ([`keep_room`]): a block made ahead, or one
+-/// the call waits for with `memory`'s lock released, or, where no making serves it, one made
+-/// here by `maker`, with a buffer of addresses counted in `addressed` where blocks carry one.
++/// Keep room for `room_need` bytes (half of the pool's current block size) in `pool`, adding a
++/// block of `bytes` when needed ([`keep_room`]): a block made ahead, or one the call waits for
++/// with `memory`'s lock released, or, where no making serves it, one made here by `maker`, with
++/// a buffer of addresses counted in `addressed` where blocks carry one.
+ fn keep_pool_room(
+     memory: &Mutex<Memory>,
+     device: &ash::Device,
+     (maker, addressed): (&BlockMaker, Option<&Counters>),
+-    (pool, bytes): ((Holds, u32), u64),
++    (pool, room_need, bytes): ((Holds, u32), u64, u64),
+ ) {
+     let mut guard = lock(memory);
+-    if guard.pool(pool.0, pool.1).has_room(bytes / 2) {
++    if guard.pool(pool.0, pool.1).has_room(room_need) {
+         return;
+     }
+     // The host copies' block made ahead joins its pool at the placement that needs it
+@@ -6312,7 +6334,7 @@ pub(super) fn ahead_room(bytes: u64) -> u64 {
+ /// ([`Memory::lacking`]).
+ fn ready_if_growing(memory: &mut Memory, pool: (Holds, u32)) {
+     if memory.growing(pool) {
+-        let bytes = memory.block_bytes(pool.1);
++        let bytes = memory.pooled_bytes(pool);
+         memory.keep_ahead(pool, bytes);
+     }
+ }
+@@ -6323,7 +6345,7 @@ fn ready_if_growing(memory: &mut Memory, pool: (Holds, u32)) {
+ /// there and then ([`ready_if_growing`]), not at the next creation call's [`keep_room`], which
+ /// may need the block at once. A smaller placement leaves that to the next creation call.
+ fn ready_after_placing(memory: &mut Memory, pool: (Holds, u32), size: u64) {
+-    let bytes = memory.block_bytes(pool.1);
++    let bytes = memory.current_block_bytes(pool);
+     if size >= bytes - ahead_room(bytes) && memory.makes_ahead(pool) {
+         ready_if_growing(memory, pool);
+     }
+@@ -6339,10 +6361,11 @@ fn ready_ahead(memory: &Mutex<Memory>, device: &ash::Device, copies: impl FnOnce
+     let Some(pool) = memory.host_copy_pool(device, copies) else {
+         return;
+     };
+-    let bytes = memory.block_bytes(pool.1);
+-    if memory.pool(pool.0, pool.1).has_room(bytes / 2) {
++    let room_need = memory.current_block_bytes(pool) / 2;
++    if memory.pool(pool.0, pool.1).has_room(room_need) {
+         return;
+     }
++    let bytes = memory.pooled_bytes(pool);
+     memory.keep_ahead(pool, bytes);
+ }
+ 
