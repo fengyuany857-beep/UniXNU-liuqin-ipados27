@@ -85,6 +85,7 @@ class ShengBattery : public IOPMPowerSource {
     uint32_t ringHead = 0, ringCount = 0;
     volatile uint32_t channelUp = 0, channelChanged = 0, channelLost = 0;
     bool wasUp = false, published = false;
+    ShengBatteryPublishState pubState = {};
     uint32_t refreshes = 0;
     ShengBattmgr bm;
     ShengChargeAuth auth;
@@ -206,21 +207,26 @@ class ShengBattery : public IOPMPowerSource {
     void publish() {
         ShengBatterySnapshot s;
         sheng_battmgr_snapshot(&bm, &s);
-        setBatteryInstalled(s.present);
-        if (s.external_known) {
-            setExternalConnected(s.external);
-            setExternalChargeCapable(s.external);
+        ShengBatteryPublishPlan p;
+        sheng_battmgr_plan_publish(&bm, &s, &pubState, &p);
+        if (p.set_present) setBatteryInstalled(p.present_val != 0);
+        if (p.set_external) {
+            setExternalConnected(p.external_val != 0);
+            setExternalChargeCapable(p.external_val != 0);
         }
-        if (s.external_known && s.status_known) setIsCharging(s.charging);
-        setAtCriticalLevel(s.critical);
-        setCurrentCapacity((unsigned)s.percent);
-        setMaxCapacity(100);
+        if (p.set_charging) setIsCharging(p.charging_val != 0);
+        if (p.set_critical) setAtCriticalLevel(p.critical_val != 0);
+        if (p.set_capacity) {
+            setCurrentCapacity((unsigned)p.capacity_val);
+            setMaxCapacity(100);
+        }
+        if (p.set_capacity_stale) flag("CapacityStale", p.capacity_stale_val != 0);
         setVoltage((unsigned)(s.voltage_mv > 0 ? s.voltage_mv : 0));
         setAmperage(s.current_ma);
         if (s.cycles > 0) setCycleCount((unsigned)s.cycles);
         setTimeRemaining(s.charging ? (s.time_to_full_min >= 0 ? s.time_to_full_min : 0xffff)
                                     : (s.time_to_empty_min >= 0 ? s.time_to_empty_min : 0xffff));
-        if (s.external_known && s.status_known) flag("FullyCharged", s.fully_charged);
+        if (p.set_fully_charged) flag("FullyCharged", p.fully_charged_val != 0);
         number("InstantAmperage", s.current_ma);
         if (s.temperature_valid) number("Temperature", s.temperature);
         if (s.raw_mah > 0) number("AppleRawCurrentCapacity", s.raw_mah);
@@ -242,20 +248,18 @@ class ShengBattery : public IOPMPowerSource {
             OSSafeReleaseNULL(key);
             adapter->release();
         }
-        native_battery_stats[1] = s.percent; native_battery_stats[2] = s.voltage_mv; native_battery_stats[3] = s.current_ma;
+        native_battery_stats[1] = p.reported_percent; native_battery_stats[2] = s.voltage_mv; native_battery_stats[3] = s.current_ma;
         native_battery_stats[4] = s.temperature;
         native_battery_stats[5] = s.present | s.external << 1 | s.charging << 2 | s.fully_charged << 3 | bm.enabled << 4;
         native_battery_stats[10] = (bm.valid >> BmUsbType) & 1 ? bm.value[BmUsbType] : -1;
         native_battery_stats[11] = s.full_mah; native_battery_stats[12] = s.design_mah; native_battery_stats[13] = s.cycles;
         recordRaw();
-        if (!published && !s.charge_known) return;  // no charge reading yet: 0 % would read as an empty battery
-        if (!published) {
-            // The properties are in place before anyone finds the service.
+        if (p.register_service) {
             published = true;
             registerService();
             native_battery_stats[0] = 4;
         }
-        updateStatus();
+        if (p.call_update_status) updateStatus();
     }
     void counters() {
         native_battery_stats[6] = (int32_t)bm.cycles_done;

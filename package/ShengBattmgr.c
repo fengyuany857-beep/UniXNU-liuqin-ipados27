@@ -249,22 +249,29 @@ void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s)
 #define HAS(f) (((b->valid | b->charge_known) >> (f)) & 1u)
 #define V(f) (b->value[(f)])
     const int status = HAS(BmStatus) ? V(BmStatus) : 0;  /* POWER_SUPPLY_STATUS: 1 charging, 2 discharging, 3 not charging, 4 full */
-    s->present = HAS(BmPresent) ? V(BmPresent) != 0 : HAS(BmCapacity);
     s->external_known = HAS(BmUsbOnline);
     s->status_known = HAS(BmStatus);
     s->external = HAS(BmUsbOnline) && V(BmUsbOnline) != 0;
-    /* liuqin uses standard PMIC GLINK BmCapacity (hundredths of a percent);
-     * fall back to sheng's dual-cell board fuel gauges only if BmCapacity is absent. */
-    const int gauges = HAS(BmGauge1Remaining) && HAS(BmGauge1Full) && HAS(BmGauge2Remaining) && HAS(BmGauge2Full);
-    const int64_t remaining = gauges ? (int64_t)(uint32_t)V(BmGauge1Remaining) + (uint32_t)V(BmGauge2Remaining) : 0;
-    const int64_t full = gauges ? (int64_t)(uint32_t)V(BmGauge1Full) + (uint32_t)V(BmGauge2Full) : 0;
+    /* liuqin uses standard PMIC GLINK BmCapacity (hundredths of a percent, 0..10000);
+     * fall back to sheng's dual-cell board fuel gauges only when all four readings are
+     * present, non-negative, positive full, and within [0, full] (no signed->unsigned wrap). */
+    const int gauges_present = HAS(BmGauge1Remaining) && HAS(BmGauge1Full) &&
+                               HAS(BmGauge2Remaining) && HAS(BmGauge2Full);
+    const int32_t g1r = V(BmGauge1Remaining), g1f = V(BmGauge1Full);
+    const int32_t g2r = V(BmGauge2Remaining), g2f = V(BmGauge2Full);
+    const int gauges_ok = gauges_present && g1r >= 0 && g1f > 0 && g2r >= 0 && g2f > 0 &&
+                          g1r <= g1f && g2r <= g2f;
+    const int64_t remaining = gauges_ok ? (int64_t)g1r + (int64_t)g2r : 0;
+    const int64_t full = gauges_ok ? (int64_t)g1f + (int64_t)g2f : 0;
     const int cap_ok = HAS(BmCapacity) && V(BmCapacity) >= 0 && V(BmCapacity) <= 10000;
-    int percent = cap_ok ? (V(BmCapacity) + 50) / 100 : (full > 0 ? (int)((remaining * 100 + full / 2) / full) : 0);
+    s->charge_known = cap_ok || gauges_ok;
+    int percent = cap_ok ? (V(BmCapacity) + 50) / 100
+                         : (gauges_ok ? (int)((remaining * 100 + full / 2) / full) : 0);
     s->percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
-    s->charge_known = full > 0 || HAS(BmCapacity);
+    s->present = HAS(BmPresent) ? V(BmPresent) != 0 : s->charge_known;
     s->charging = s->external && status == 1;
-    s->fully_charged = s->external && (status == 4 || s->percent == 100);
-    s->critical = s->present && s->external_known && !s->external && s->percent <= 2;
+    s->fully_charged = s->external && (status == 4 || (s->charge_known && s->percent == 100));
+    s->critical = s->present && s->charge_known && s->external_known && !s->external && s->percent <= 2;
     s->voltage_mv = HAS(BmVoltage) ? V(BmVoltage) / 1000 : 0;
     s->current_ma = HAS(BmCurrent) ? -V(BmCurrent) / 1000 : 0;
     /* -40 to 90 C; the firmware answers a fixed out-of-range value when it has no reading */
@@ -292,4 +299,72 @@ void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s)
     }
 #undef HAS
 #undef V
+}
+
+void sheng_battmgr_plan_publish(const ShengBattmgr *b, const ShengBatterySnapshot *s,
+                                ShengBatteryPublishState *st, ShengBatteryPublishPlan *p)
+{
+    const int present_valid = (int)((b->valid >> BmPresent) & 1u);
+    const int status_is_full = (((b->valid | b->charge_known) >> BmStatus) & 1u) && b->value[BmStatus] == 4;
+    static const ShengBatteryPublishPlan zero_plan = {0};
+    *p = zero_plan;
+
+    /* Independent external-power / charging state updates never stall on missing capacity. */
+    if (s->external_known) {
+        p->set_external = 1;
+        p->external_val = s->external;
+    }
+    if (s->external_known && s->status_known) {
+        p->set_charging = 1;
+        p->charging_val = s->charging;
+        if (s->charge_known || !s->external || status_is_full) {
+            p->set_fully_charged = 1;
+            p->fully_charged_val = s->fully_charged;
+        }
+    }
+
+    if (s->charge_known) {
+        p->set_present = 1;
+        p->present_val = s->present;
+        p->set_capacity = 1;
+        p->capacity_val = s->percent;
+        p->set_critical = 1;
+        p->critical_val = s->critical;
+        p->set_capacity_stale = 1;
+        p->capacity_stale_val = 0;
+        p->reported_percent = s->percent;
+
+        st->has_trusted_charge = 1;
+        st->last_trusted_percent = s->percent;
+        st->last_trusted_critical = s->critical;
+        st->charge_stale = 0;
+        if (!st->published) {
+            st->published = 1;
+            p->register_service = 1;
+        }
+        p->call_update_status = 1;
+        return;
+    }
+
+    /* Capacity unknown: only update BatteryInstalled if BmPresent itself was explicitly read. */
+    if (present_valid) {
+        p->set_present = 1;
+        p->present_val = s->present;
+    }
+    if (!st->published) {
+        p->reported_percent = 0;
+        return;
+    }
+
+    /* Post-publish capacity loss: retain last trusted percent/critical and mark stale. */
+    st->charge_stale = 1;
+    p->set_capacity_stale = 1;
+    p->capacity_stale_val = 1;
+    p->reported_percent = st->has_trusted_charge ? st->last_trusted_percent : 0;
+    if (s->external_known && s->external && st->last_trusted_critical) {
+        p->set_critical = 1;
+        p->critical_val = 0;
+        st->last_trusted_critical = 0;
+    }
+    p->call_update_status = 1;
 }

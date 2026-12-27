@@ -95,6 +95,32 @@ int sheng_battmgr_receive(ShengBattmgr *b, const uint8_t *data, uint32_t length)
 /* The power source values from the fields read so far. */
 void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s);
 
+/* Persistent publish lifecycle state and per-cycle setter plan shared between
+ * ShengBattery::publish() and host unit tests (B1-R). */
+typedef struct {
+    int published;
+    int has_trusted_charge;
+    int last_trusted_percent;
+    int last_trusted_critical;
+    int charge_stale;
+} ShengBatteryPublishState;
+
+typedef struct {
+    int set_present, present_val;
+    int set_external, external_val;
+    int set_charging, charging_val;
+    int set_fully_charged, fully_charged_val;
+    int set_capacity, capacity_val;
+    int set_critical, critical_val;
+    int set_capacity_stale, capacity_stale_val;
+    int register_service;
+    int call_update_status;
+    int reported_percent;
+} ShengBatteryPublishPlan;
+
+void sheng_battmgr_plan_publish(const ShengBattmgr *b, const ShengBatterySnapshot *s,
+                                ShengBatteryPublishState *st, ShengBatteryPublishPlan *p);
+
 #ifdef __cplusplus
 }
 #endif
