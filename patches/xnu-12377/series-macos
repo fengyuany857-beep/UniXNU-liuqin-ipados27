@@ -14,3 +14,4 @@ vmwait-dyld-pager-source-release.patch
 liuqin-appsync-runtime.patch
 sheng-appsync-user-trust.patch
 sheng-wifi-association-event.patch
+window-outside-memory-wire-limits.patch

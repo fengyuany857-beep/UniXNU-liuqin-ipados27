@@ -1,0 +1,65 @@
+Recompute default user wire limits after outside DRAM adoption.
+
+ml_adopt_outside_memory() runs at STARTUP(EARLY_BOOT, STARTUP_RANK_MIDDLE), after
+kmem_init() has already computed vm_global_user_wire_limit and
+vm_per_task_user_wire_limit from the initial managed span (6.00 GiB on liuqin).
+When outside DRAM pages are adopted, max_mem and max_mem_actual grow, so leaving
+the two default limits at the pre-adoption figures causes the entire adopted
+memory to be treated as non-user-wireable (vm.global_no_user_wire_amount grows
+by the adopted bytes) and can reject userspace mlock() calls such as coreaudiod.
+
+Extract the stock limit calculation from kmem_set_user_wire_limits() into
+kmem_recompute_user_wire_limits() without resetting
+vm_add_wire_count_over_global_limit or vm_add_wire_count_over_user_limit, and
+invoke it from ml_adopt_outside_memory() only when adopted != 0 after updating
+the memory size globals. Zero-page adoption leaves the initial limits untouched.
+
+diff --git a/osfmk/vm/vm_kern_xnu.h b/osfmk/vm/vm_kern_xnu.h
+--- a/osfmk/vm/vm_kern_xnu.h
++++ b/osfmk/vm/vm_kern_xnu.h
+@@ -1743,6 +1743,7 @@
+  * in the output of @c zprint(1).
+  */
+ extern void             vm_init_before_launchd(void);
++extern void             kmem_recompute_user_wire_limits(void);
+ 
+ #if DEVELOPMENT || DEBUG
+ 
+diff --git a/osfmk/vm/vm_kern.c b/osfmk/vm/vm_kern.c
+--- a/osfmk/vm/vm_kern.c
++++ b/osfmk/vm/vm_kern.c
+@@ -2755,8 +2755,8 @@
+  * memory that can be locked via mlock() based on the above algorithm..
+  * This can be overridden via a sysctl.
+  */
+-static void
+-kmem_set_user_wire_limits(void)
++void
++kmem_recompute_user_wire_limits(void)
+ {
+ 	uint64_t available_mem_log;
+ 	uint64_t max_wire_percent;
+@@ -2794,6 +2794,12 @@
+ 	vm_global_user_wire_limit = limit;
+ 	/* the default per task limit is the same as the global limit */
+ 	vm_per_task_user_wire_limit = limit;
++}
++
++static void
++kmem_set_user_wire_limits(void)
++{
++	kmem_recompute_user_wire_limits();
+ 	vm_add_wire_count_over_global_limit = 0;
+ 	vm_add_wire_count_over_user_limit = 0;
+ }
+diff --git a/osfmk/arm64/machine_routines.c b/osfmk/arm64/machine_routines.c
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -2305,6 +2305,7 @@
+ 		mem_actual += bytes;
+ 		sane_size += bytes;
+ 		machine_info.max_mem += bytes;
++		kmem_recompute_user_wire_limits();
+ 	}
+ 	ml_outside_memory_pages = adopted;
+ 	ml_outside_memory_refused = refused;
