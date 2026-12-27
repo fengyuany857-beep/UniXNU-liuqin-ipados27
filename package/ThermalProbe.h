@@ -45,15 +45,15 @@ enum {
 };
 static const char *const thermal_group_name[THERMAL_GROUPS] = {"cpu0-3", "cpu4-6", "cpu7", "cpuss", "gpu", "modem", "other", "unnamed"};
 
-/* The group of each sensor, [controller][sensor] for SM8475 (tsens0: CPU clusters & CPUSS; tsens1: GPU & subsystems). */
+/* The group of each sensor, [controller][sensor] for SM8475 (MiCode cape-thermal.dtsi & sm8450.dtsi). */
 #define TG(x) THERMAL_GROUP_##x
 static const uint8_t thermal_group_of[THERMAL_CONTROLLERS][THERMAL_SENSORS] = {
-    /* tsens0: aoss0, cpu0..3 (E), cpuss0..2, cpu4..6 (Gold), cpu7 (Prime) */
-    {TG(OTHER), TG(CPU_D0), TG(CPU_D0), TG(CPU_D0), TG(CPU_D0), TG(CPUSS), TG(CPUSS), TG(CPUSS), TG(CPU_D1), TG(CPU_D1), TG(CPU_D1),
-     TG(CPU_D1), TG(CPU_D1), TG(CPU_D2), TG(CPU_D2), TG(CPU_D2)},
-    /* tsens1: aoss1, gpuss-0..5, cdsp/video/camera/mem/ddr/other */
-    {TG(OTHER), TG(GPU), TG(GPU), TG(GPU), TG(GPU), TG(GPU), TG(GPU), TG(OTHER), TG(OTHER), TG(OTHER), TG(OTHER),
-     TG(OTHER), TG(OTHER), TG(OTHER), TG(OTHER), TG(OTHER)},
+    /* tsens0: aoss0, cpuss0..3, cpu4..6 (Gold: 5..10), cpu7 (Prime: 11..13), gpuss0..1 (14..15) */
+    {TG(OTHER), TG(CPUSS), TG(CPUSS), TG(CPUSS), TG(CPUSS), TG(CPU_D1), TG(CPU_D1), TG(CPU_D1), TG(CPU_D1), TG(CPU_D1), TG(CPU_D1),
+     TG(CPU_D2), TG(CPU_D2), TG(CPU_D2), TG(GPU), TG(GPU)},
+    /* tsens1: aoss1, cpu0..3 (E: 1..4), cdsp0..2/video/ddr (5..9), modem0..3 (10..13), camera0..1 (14..15) */
+    {TG(OTHER), TG(CPU_D0), TG(CPU_D0), TG(CPU_D0), TG(CPU_D0), TG(OTHER), TG(OTHER), TG(OTHER), TG(OTHER), TG(OTHER), TG(MODEM),
+     TG(MODEM), TG(MODEM), TG(MODEM), TG(OTHER), TG(OTHER)},
 };
 #undef TG
 
