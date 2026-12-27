@@ -270,7 +270,8 @@ void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s)
     s->percent = percent < 0 ? 0 : percent > 100 ? 100 : percent;
     s->present = HAS(BmPresent) ? V(BmPresent) != 0 : s->charge_known;
     s->charging = s->external && status == 1;
-    s->fully_charged = s->external && (status == 4 || (s->charge_known && s->percent == 100));
+    /* Current explicit CHARGING (1) or DISCHARGING (2) always clears fully_charged even when percent rounds to 100. */
+    s->fully_charged = s->external && (status == 4 || (status != 1 && status != 2 && s->charge_known && s->percent == 100));
     s->critical = s->present && s->charge_known && s->external_known && !s->external && s->percent <= 2;
     s->voltage_mv = HAS(BmVoltage) ? V(BmVoltage) / 1000 : 0;
     s->current_ma = HAS(BmCurrent) ? -V(BmCurrent) / 1000 : 0;
@@ -305,23 +306,151 @@ void sheng_battmgr_plan_publish(const ShengBattmgr *b, const ShengBatterySnapsho
                                 ShengBatteryPublishState *st, ShengBatteryPublishPlan *p)
 {
     const int present_valid = (int)((b->valid >> BmPresent) & 1u);
-    const int status_is_full = (((b->valid | b->charge_known) >> BmStatus) & 1u) && b->value[BmStatus] == 4;
+    const int ext_fresh = (int)((b->valid >> BmUsbOnline) & 1u);
+    const int status_fresh = (int)((b->valid >> BmStatus) & 1u);
+    const int cur_status = s->status_known ? b->value[BmStatus] : 0;
+    const int effective_present = present_valid ? s->present : (s->charge_known ? s->present : st->last_trusted_present);
     static const ShengBatteryPublishPlan zero_plan = {0};
     *p = zero_plan;
 
-    /* Independent external-power / charging state updates never stall on missing capacity. */
-    if (s->external_known) {
+    /* Rule 1 (B1.3): Confirmed USB offline ALWAYS invalidates the charging session FIRST,
+     * taking strict priority over any fresh BmStatus polled earlier in the same cycle. */
+    if (s->external_known && !s->external) {
+        st->status_session_invalid = 1;
+        st->ext_session_established = 0;
+        st->status_cached = 0;
+        st->has_trusted_fully_charged = 0;
+        st->last_trusted_fully_charged = 0;
+
         p->set_external = 1;
-        p->external_val = s->external;
-    }
-    if (s->external_known && s->status_known) {
+        p->external_val = 0;
         p->set_charging = 1;
-        p->charging_val = s->charging;
-        if (s->charge_known || !s->external || status_is_full) {
-            p->set_fully_charged = 1;
-            p->fully_charged_val = s->fully_charged;
+        p->charging_val = 0;
+        p->set_fully_charged = 1;
+        p->fully_charged_val = 0;
+        p->effective_external = 0;
+        p->effective_charging = 0;
+        p->effective_fully_charged = 0;
+        p->external_state = ext_fresh ? SHENG_STATUS_FRESH : SHENG_STATUS_CACHED;
+        /* Only a fresh non-charging/non-full status is consistent with offline;
+         * a pre-unplug CHARGING/FULL status was invalidated by USB=0. */
+        p->status_state = (status_fresh && cur_status != 1 && cur_status != 4)
+                          ? SHENG_STATUS_FRESH : SHENG_STATUS_UNKNOWN;
+        p->full_state = p->external_state;
+    } else if (s->external_known && s->external) {
+        p->set_external = 1;
+        p->external_val = 1;
+        p->effective_external = 1;
+        p->external_state = ext_fresh ? SHENG_STATUS_FRESH : SHENG_STATUS_CACHED;
+
+        /* Rule 2 (B1.3): BmStatus (field 0) is polled BEFORE BmUsbOnline (field 7).
+         * On a 0->1 replug cycle (!ext_session_established), even a fresh BmStatus in that
+         * same cycle cannot be attributed to the newly attached external power session.
+         * Only once external power was already confirmed (or on initial AC boot with fresh
+         * BmUsbOnline + BmStatus before any offline cycle) can BmStatus validate the session. */
+        int status_usable = 0;
+        if (!st->published && !st->status_session_invalid && ext_fresh && status_fresh) {
+            st->ext_session_established = 1;
+            st->status_cached = 0;
+            status_usable = 1;
+            p->status_state = SHENG_STATUS_FRESH;
+        } else if (st->ext_session_established) {
+            if (status_fresh) {
+                st->status_session_invalid = 0;
+                st->status_cached = 0;
+                status_usable = 1;
+                p->status_state = SHENG_STATUS_FRESH;
+            } else if (s->status_known && !st->status_session_invalid) {
+                st->status_cached = 1;
+                status_usable = 1;
+                p->status_state = SHENG_STATUS_CACHED;
+            } else {
+                st->status_cached = 0;
+                status_usable = 0;
+                p->status_state = SHENG_STATUS_UNKNOWN;
+            }
+        } else {
+            /* 0->1 replug cycle: establish external session only when current-cycle USB is confirmed,
+             * and keep charging status unconfirmed until a subsequent cycle's fresh BmStatus arrives. */
+            if (ext_fresh) st->ext_session_established = 1;
+            st->status_session_invalid = 1;
+            st->status_cached = 0;
+            status_usable = 0;
+            p->status_state = SHENG_STATUS_UNKNOWN;
         }
+
+        if (status_usable) {
+            const int combined_source = (p->status_state < p->external_state)
+                                        ? p->status_state : p->external_state;
+            p->set_charging = 1;
+            p->charging_val = (cur_status == 1) ? 1 : 0;
+            p->effective_charging = p->charging_val;
+            /* Current CHARGING (1) or DISCHARGING (2) always clears FullyCharged even at 100%;
+             * FULL (4) sets it; NOT_CHARGING (3) uses charge_known (100% -> 1, else 0) when valid,
+             * or retains the same-session trusted FullyCharged value (synchronized on both IOKit
+             * and diagnostics, marked CACHED) when capacity is transiently missing. */
+            if (cur_status == 1 || cur_status == 2) {
+                p->set_fully_charged = 1;
+                p->fully_charged_val = 0;
+                p->effective_fully_charged = 0;
+                p->full_state = combined_source;
+                st->has_trusted_fully_charged = 1;
+                st->last_trusted_fully_charged = 0;
+            } else if (cur_status == 4) {
+                p->set_fully_charged = 1;
+                p->fully_charged_val = 1;
+                p->effective_fully_charged = 1;
+                p->full_state = combined_source;
+                st->has_trusted_fully_charged = 1;
+                st->last_trusted_fully_charged = 1;
+            } else if (s->charge_known) {
+                const int is_full = (s->percent == 100) ? 1 : 0;
+                p->set_fully_charged = 1;
+                p->fully_charged_val = is_full;
+                p->effective_fully_charged = is_full;
+                p->full_state = combined_source;
+                st->has_trusted_fully_charged = 1;
+                st->last_trusted_fully_charged = is_full;
+            } else if (st->has_trusted_fully_charged) {
+                p->set_fully_charged = 0;
+                p->effective_fully_charged = st->last_trusted_fully_charged;
+                p->full_state = SHENG_STATUS_CACHED;
+            } else {
+                p->set_fully_charged = 1;
+                p->fully_charged_val = 0;
+                p->effective_fully_charged = 0;
+                p->full_state = SHENG_STATUS_UNKNOWN;
+            }
+        } else {
+            p->set_charging = 1;
+            p->charging_val = 0;
+            p->set_fully_charged = 1;
+            p->fully_charged_val = 0;
+            p->effective_charging = 0;
+            p->effective_fully_charged = 0;
+            p->full_state = SHENG_STATUS_UNKNOWN;
+            st->has_trusted_fully_charged = 0;
+            st->last_trusted_fully_charged = 0;
+        }
+    } else {
+        p->external_state = SHENG_STATUS_UNKNOWN;
+        p->status_state = SHENG_STATUS_UNKNOWN;
+        p->full_state = SHENG_STATUS_UNKNOWN;
     }
+
+    /* Remaining time: report time_to_full only while charging, time_to_empty only when offline
+     * or explicitly DISCHARGING on external power, and 0xffff (unknown) whenever activity is
+     * unknown or neither charging nor discharging (NOT_CHARGING / FULL). */
+    if (p->effective_charging) {
+        p->time_remaining_min = (s->time_to_full_min >= 0) ? s->time_to_full_min : 0xffff;
+    } else if ((s->external_known && !s->external) ||
+               (p->effective_external && p->status_state != SHENG_STATUS_UNKNOWN && cur_status == 2)) {
+        p->time_remaining_min = (s->time_to_empty_min >= 0) ? s->time_to_empty_min : 0xffff;
+    } else {
+        p->time_remaining_min = 0xffff;
+    }
+
+    p->effective_present = effective_present;
 
     if (s->charge_known) {
         p->set_present = 1;
@@ -336,7 +465,8 @@ void sheng_battmgr_plan_publish(const ShengBattmgr *b, const ShengBatterySnapsho
 
         st->has_trusted_charge = 1;
         st->last_trusted_percent = s->percent;
-        st->last_trusted_critical = s->critical;
+        st->last_trusted_low_battery = (s->percent <= 2);
+        st->last_trusted_present = s->present;
         st->charge_stale = 0;
         if (!st->published) {
             st->published = 1;
@@ -350,21 +480,23 @@ void sheng_battmgr_plan_publish(const ShengBattmgr *b, const ShengBatterySnapsho
     if (present_valid) {
         p->set_present = 1;
         p->present_val = s->present;
+        st->last_trusted_present = s->present;
     }
     if (!st->published) {
         p->reported_percent = 0;
         return;
     }
 
-    /* Post-publish capacity loss: retain last trusted percent/critical and mark stale. */
+    /* Post-publish capacity loss: retain last trusted percent & low-battery fact, mark stale,
+     * and derive critical from (last_trusted_low_battery && current external power state) without
+     * mutating last_trusted_low_battery or fabricating low battery from unknown capacity. */
     st->charge_stale = 1;
     p->set_capacity_stale = 1;
     p->capacity_stale_val = 1;
     p->reported_percent = st->has_trusted_charge ? st->last_trusted_percent : 0;
-    if (s->external_known && s->external && st->last_trusted_critical) {
+    if (st->has_trusted_charge && st->last_trusted_low_battery && s->external_known) {
         p->set_critical = 1;
-        p->critical_val = 0;
-        st->last_trusted_critical = 0;
+        p->critical_val = (!s->external && effective_present) ? 1 : 0;
     }
     p->call_update_status = 1;
 }

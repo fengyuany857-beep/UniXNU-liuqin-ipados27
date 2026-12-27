@@ -41,7 +41,8 @@ extern "C" bool qcom_ucsi_connection(uint32_t *, uint32_t *) __attribute__((weak
 extern "C" ShengAdspChannel *sheng_adsp_channel(const char *, uint32_t, uint32_t, int, const ShengAdspClient *, void *) __attribute__((weak_import));
 extern "C" int sheng_adsp_send(ShengAdspChannel *, const void *, uint32_t) __attribute__((weak_import));
 // [0] stage (1 class up, 2 channel registered, 3 channel up, 4 published; negative: the step that failed), [1] percent, [2] mV,
-// [3] mA, [4] temperature (raw), [5] flags (bit 0 present, 1 external, 2 charging, 3 full, 4 notifications enabled), [6] refresh
+// [3] mA, [4] temperature (raw), [5] flags (bit 0 present, 1 external, 2 charging, 3 full, 4 notifications enabled,
+// 5..6 ChargeStatusSource, 7 CapacityStale, 8..9 ExternalPowerSource, 10..11 FullChargeSource), [6] refresh
 // cycles, [7] answers, [8] timeouts | errors << 16, [9] notifications, [10] USB type (raw), [11] full mAh, [12] design mAh,
 // [13] cycles, [14] messages dropped (ring full) | ignored << 16, [15] send refusals
 extern "C" {extern volatile int32_t native_battery_stats[16];}
@@ -221,11 +222,13 @@ class ShengBattery : public IOPMPowerSource {
             setMaxCapacity(100);
         }
         if (p.set_capacity_stale) flag("CapacityStale", p.capacity_stale_val != 0);
+        number("ChargeStatusSource", p.status_state);
+        number("ExternalPowerSource", p.external_state);
+        number("FullChargeSource", p.full_state);
         setVoltage((unsigned)(s.voltage_mv > 0 ? s.voltage_mv : 0));
         setAmperage(s.current_ma);
         if (s.cycles > 0) setCycleCount((unsigned)s.cycles);
-        setTimeRemaining(s.charging ? (s.time_to_full_min >= 0 ? s.time_to_full_min : 0xffff)
-                                    : (s.time_to_empty_min >= 0 ? s.time_to_empty_min : 0xffff));
+        setTimeRemaining(p.time_remaining_min);
         if (p.set_fully_charged) flag("FullyCharged", p.fully_charged_val != 0);
         number("InstantAmperage", s.current_ma);
         if (s.temperature_valid) number("Temperature", s.temperature);
@@ -250,7 +253,10 @@ class ShengBattery : public IOPMPowerSource {
         }
         native_battery_stats[1] = p.reported_percent; native_battery_stats[2] = s.voltage_mv; native_battery_stats[3] = s.current_ma;
         native_battery_stats[4] = s.temperature;
-        native_battery_stats[5] = s.present | s.external << 1 | s.charging << 2 | s.fully_charged << 3 | bm.enabled << 4;
+        native_battery_stats[5] = p.effective_present | (p.effective_external << 1) | (p.effective_charging << 2) |
+                                  (p.effective_fully_charged << 3) | (bm.enabled << 4) | ((p.status_state & 3) << 5) |
+                                  ((p.capacity_stale_val & 1) << 7) | ((p.external_state & 3) << 8) |
+                                  ((p.full_state & 3) << 10);
         native_battery_stats[10] = (bm.valid >> BmUsbType) & 1 ? bm.value[BmUsbType] : -1;
         native_battery_stats[11] = s.full_mah; native_battery_stats[12] = s.design_mah; native_battery_stats[13] = s.cycles;
         recordRaw();

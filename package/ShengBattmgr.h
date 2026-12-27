@@ -95,14 +95,23 @@ int sheng_battmgr_receive(ShengBattmgr *b, const uint8_t *data, uint32_t length)
 /* The power source values from the fields read so far. */
 void sheng_battmgr_snapshot(const ShengBattmgr *b, ShengBatterySnapshot *s);
 
+/* Charge status provenance exposed to IOKit properties and kernel diagnostics (B1.3). */
+enum { SHENG_STATUS_UNKNOWN = 0, SHENG_STATUS_CACHED = 1, SHENG_STATUS_FRESH = 2 };
+
 /* Persistent publish lifecycle state and per-cycle setter plan shared between
- * ShengBattery::publish() and host unit tests (B1-R). */
+ * ShengBattery::publish() and host unit tests (B1-R / B1.3 / B1.3-1). */
 typedef struct {
     int published;
     int has_trusted_charge;
     int last_trusted_percent;
-    int last_trusted_critical;
+    int last_trusted_low_battery; /* derived ONLY from valid capacity <= 2%, never mutated by temporary AC state */
+    int last_trusted_present;
     int charge_stale;
+    int ext_session_established;  /* 1 once external power was confirmed in a prior cycle (or initial AC boot) */
+    int status_session_invalid;   /* 1 after any confirmed offline cycle until a fresh post-attach BmStatus arrives */
+    int status_cached;            /* 1 when current cycle used same-session cached BmStatus */
+    int has_trusted_fully_charged;/* 1 once FullyCharged was explicitly determined in the current AC session */
+    int last_trusted_fully_charged;
 } ShengBatteryPublishState;
 
 typedef struct {
@@ -116,6 +125,14 @@ typedef struct {
     int register_service;
     int call_update_status;
     int reported_percent;
+    int effective_present;
+    int effective_external;
+    int effective_charging;
+    int effective_fully_charged;
+    int status_state;             /* SHENG_STATUS_UNKNOWN / CACHED / FRESH (BmStatus provenance) */
+    int external_state;           /* SHENG_STATUS_UNKNOWN / CACHED / FRESH (BmUsbOnline provenance) */
+    int full_state;               /* SHENG_STATUS_UNKNOWN / CACHED / FRESH (FullyCharged provenance) */
+    int time_remaining_min;       /* >=0 minutes when charging/discharging basis exists, else 0xffff unknown */
 } ShengBatteryPublishPlan;
 
 void sheng_battmgr_plan_publish(const ShengBattmgr *b, const ShengBatterySnapshot *s,
