@@ -187,18 +187,15 @@ __attribute__((weak)) void nw_wifi_power(int enabled)
     (void)enabled;
 }
 
+/* nw_abi.h: a successful queue takes ownership; a rejected queue leaves ownership
+ * with the caller. Only release after nw_wifi_tx accepted the copied frame: on
+ * error WifiNet.cpp if_output() frees the mbuf, so releasing here too double-frees it. */
 __attribute__((weak)) int nw_wifi_tx_packet(void *context, size_t length, nw_packet_reader reader, void (*release)(void *))
 {
-    if (!context || !reader || !length || length > 2048) {
-        if (release && context) release(context);
-        return -EINVAL;
-    }
+    if (!context || !reader || !release || !length || length > 2048) return -EINVAL;
     uint8_t buf[2048];
-    if (reader(context, 0, buf, length) != 0) {
-        if (release) release(context);
-        return -EIO;
-    }
+    if (reader(context, 0, buf, length) != 0) return -EIO;
     int r = nw_wifi_tx(buf, length);
-    if (release) release(context);
+    if (r == 0) release(context);
     return r;
 }
