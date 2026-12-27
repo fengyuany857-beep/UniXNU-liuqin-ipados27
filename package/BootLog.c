@@ -39,6 +39,13 @@ struct boot_log_msgbuf {
 };
 extern struct boot_log_msgbuf *msgbufp;
 
+/* XNU panic log text (panic string and backtraces), osfmk/kern/debug.c. It is the
+ * carveout at gPanicBase + sizeof(struct embedded_panic_header); SavePanicInfo()
+ * fills it before kPEPanicDiagnosticsDone reaches boot_log_panic_flush(). */
+extern char *debug_buf_base;
+extern char *debug_buf_ptr;
+extern unsigned int debug_buf_size;
+
 /* Optional board/GPU/display telemetry (build-sheng-source-storage.py generates
  * hidden weak zero defaults in BootLogDefaults.c for every weak_import below). */
 struct boot_log_metal_diag {uint32_t opens, busy, bad, closes, reports, property_reads, foreign_opens, foreign_type, name_reads, calls, last_selector, last_status, ext_entries, ext_selector, ext_status, ext_in, ext_out, tunnel_calls, probes, sel_bits[8], mb_maps, mb_calls, marks_total, marks[16], chk_macf, chk_res, chk_type, type_pass_lo, type_pass_hi, attach_status, inflight, inflight_since_calls, forced_unmaps; char opener[3][17]; char reader[3][17]; char name_reader[17]; char starter[3][17]; char report[64]; char report2[64];};
@@ -737,6 +744,27 @@ void boot_log_panic_flush(void)
     h.rounds++;
     h.state = 5;
     native_ufs_log_write(LogMsgFirst, LogMsgBlocks, boot_log_panic_buffer);
+    /* Persist the XNU panic log too: msgbuf does not carry the panic string or
+     * backtrace. The blocks after the slot ring inside the log window are unused. */
+    if (debug_buf_base && debug_buf_ptr && debug_buf_size && debug_buf_ptr > debug_buf_base &&
+        live->window_blocks > (uint32_t)LogSlotFirst) {
+        const uint64_t rel = (uint64_t)LogSlotFirst +
+            (uint64_t)((live->window_blocks - (uint32_t)LogSlotFirst) / (uint32_t)LogSlotBlocks) * (uint32_t)LogSlotBlocks;
+        if (rel < live->window_blocks) {
+            size_t len = (size_t)(debug_buf_ptr - debug_buf_base);
+            const size_t cap = (size_t)(live->window_blocks - (uint32_t)rel) * LogBlock;
+            const size_t buf_cap = (size_t)LogMsgBlocks * LogBlock;
+            if (len > debug_buf_size) len = debug_buf_size;
+            if (len > cap) len = cap;
+            if (len > buf_cap) len = buf_cap;
+            if (len) {
+                const size_t panic_blocks = (len + LogBlock - 1) / LogBlock;
+                memset(boot_log_panic_buffer, 0, panic_blocks * LogBlock);
+                memcpy(boot_log_panic_buffer, debug_buf_base, len);
+                native_ufs_log_write(rel, (uint32_t)panic_blocks, boot_log_panic_buffer);
+            }
+        }
+    }
     memset(boot_log_panic_buffer, 0, LogBlock);
     memcpy(boot_log_panic_buffer, &h, sizeof h);
     native_ufs_log_write(0, 1, boot_log_panic_buffer);
