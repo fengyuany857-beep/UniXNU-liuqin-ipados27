@@ -388,7 +388,7 @@ workflows:
           cd "$WORK/device"
           HASH=$(
             {
-              shasum -a 256 patches/metal2vulkan*.patch patches/unixnu/0004-*.patch patches/adrenometal/*.patch scripts/build-wifi-userspace.py userspace/liuqin-wifi.c
+              shasum -a 256 patches/metal2vulkan*.patch patches/unixnu/0004-*.patch patches/adrenometal/*.patch scripts/build-wifi-userspace.py userspace/liuqin-wifi.c userspace/liuqin-power-sm.h userspace/liuqin-power.c
               printf '%s\0%s\0%s\0%s' "${UNIXNU_WIFI_JOIN:-}" "${UNIXNU_WIFI_SSID:-}" "${UNIXNU_WIFI_PSK:-}" "${UNIXNU_SSH_PUBKEY:-}" | shasum -a 256
             } | shasum -a 256 | awk '{print $1}'
           )
