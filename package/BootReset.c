@@ -35,6 +35,7 @@ static uint64_t psci(uint64_t fid, uint64_t a1) {
 }
 
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+extern void boot_log_panic_flush(void);
 static int platform_off_available, platform_reset_available;
 static int platform_power_invoke(uint32_t fid) {
   const int64_t status = (int64_t)psci(fid, 0);
@@ -45,6 +46,9 @@ static int platform_power_invoke(uint32_t fid) {
 static int platform_halt_restart(unsigned type) {
   IOLog("[power] platform request %u off=%d reset=%d\n", type,
         platform_off_available, platform_reset_available);
+  // Panic diagnostics are finished and the reset has not started yet: flush
+  // the persistent log here. BootLog.c makes repeated notifications no-ops.
+  if (boot_power_panic_flush(type)) boot_log_panic_flush();
   return boot_power_dispatch(type, platform_off_available, platform_reset_available,
                              platform_power_invoke);
 }

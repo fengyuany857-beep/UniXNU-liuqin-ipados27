@@ -12,11 +12,11 @@ static int boot_power_dispatch(unsigned type, int off_available, int reset_avail
   switch (type) {
     case kPEHaltCPU:
     case kPEUPSDelayHaltCPU:
-      return off_available ? invoke(BootPowerOff) : -1;
+      return off_available ? invoke((uint32_t)BootPowerOff) : -1;
     case kPERestartCPU:
     case kPEPanicRestartCPU:
     case kPEPanicRestartCPUNoCallouts:
-      return reset_available ? invoke(BootPowerReset) : -1;
+      return reset_available ? invoke((uint32_t)BootPowerReset) : -1;
     case kPEPanicSync:
     case kPEPagingOff:
     case kPEPanicBegin:
@@ -27,5 +27,15 @@ static int boot_power_dispatch(unsigned type, int off_available, int reset_avail
     default:
       return -1;
   }
+}
+
+/* The one notification at which the platform handler flushes the persistent log
+ * before XNU resets. XNU 12377.121.6 sends kPEPanicDiagnosticsDone on every
+ * panic path of debugger_collect_diagnostics(), after SavePanicInfo() and
+ * before kPEPanicRestartCPU / kPEPanicRestartCPUNoCallouts. Normal shutdown
+ * and the other notifications return 0. kPEPanicSync is never sent there and
+ * IOPlatformExpert::haltRestart returns 0 for it, so it is not the hook. */
+static int boot_power_panic_flush(unsigned type) {
+  return type == kPEPanicDiagnosticsDone;
 }
 #endif
